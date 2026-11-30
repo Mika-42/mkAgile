@@ -1,0 +1,52 @@
+{
+  "name": "mkanban",
+  "version": "1.0.0",
+  "description": "A local, file-based Kanban and Gantt workspace for coordinating humans and coding agents.",
+  "type": "module",
+  "license": "UNLICENSED",
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "bin": {
+    "mkanban": "bin/mkanban.js"
+  },
+  "files": [
+    "bin",
+    "cli",
+    "server",
+    "shared",
+    "dist",
+    "docs",
+    "README.md"
+  ],
+  "scripts": {
+    "dev": "vite --config frontend/vite.config.js",
+    "serve": "node bin/mkanban.js serve",
+    "build": "vite build --config frontend/vite.config.js",
+    "test": "vitest run",
+    "test:e2e": "npm run build && playwright test",
+    "prepack": "npm run build"
+  },
+  "dependencies": {
+    "chokidar": "^4.0.3",
+    "commander": "^13.1.0",
+    "express": "^5.1.0",
+    "gray-matter": "^4.0.3",
+    "js-yaml": "^4.1.1"
+  },
+  "devDependencies": {
+    "@fontsource-variable/dm-sans": "^5.3.0",
+    "@playwright/test": "^1.55.0",
+    "@vitejs/plugin-vue": "^6.0.0",
+    "frappe-gantt": "^1.0.0",
+    "lucide-vue-next": "^0.544.0",
+    "markdown-it": "^14.1.0",
+    "pinia": "^3.0.0",
+    "sortablejs": "^1.15.6",
+    "supertest": "^7.1.4",
+    "vite": "^7.1.0",
+    "vitest": "^3.2.4",
+    "vue": "^3.5.18",
+    "vue-router": "^4.5.1"
+  }
+}

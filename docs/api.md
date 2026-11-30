@@ -1,0 +1,36 @@
+# REST and events
+
+Use the local server's /api prefix and application/json request bodies. A single-resource response returns the entity. Lists use an object named for the resource. Create returns 201, successful deletion 204. IDs in paths identify workspace entities. Browser origins must match the local server. External CLI clients may set X-MKanban-Workspace to the URL-encoded canonical path to detect an unexpected workspace.
+
+| Method | Path under /api | Body or result |
+| --- | --- | --- |
+| GET | /workspace, /workspace/diagnostics, /state | Workspace path, diagnostics list, or full derived snapshot |
+| GET, PATCH | /board | Board configuration. Patch name, description, default_claim_minutes or ordered columns |
+| POST | /board/columns | Column fields |
+| PATCH, DELETE | /board/columns/:id | Edit properties or delete. Optional move_to explicitly migrates tasks |
+| GET, POST | /tasks | List or create. Create requires title or a template supplying one |
+| GET | /tasks/available?agent=ID | Available tasks compatible with this worker |
+| GET, PATCH, DELETE | /tasks/:id | Read or supply revision with editable fields for PATCH, revision for DELETE |
+| POST | /tasks/:id/move | revision, status, optional before_id |
+| GET | /dependencies, /tasks/:id/dependencies, /tasks/:id/dependents | Graph or neighboring IDs |
+| POST | /tasks/:id/claim, /tasks/claim-next | agent. Returns task fields, token and expires_at |
+| POST | /tasks/:id/renew | agent and token |
+| POST | /tasks/:id/release, /tasks/:id/submit, /tasks/:id/block | token. Submit accepts notes and test_results. Block requires reason |
+| POST | /tasks/:id/approve, /tasks/:id/reject | Review decision. Reject requires reason |
+| POST | /tasks/:id/recover, /tasks/:id/resolve | Return an expired reservation or blocked task to claimable pending work |
+| GET, POST | /agents | List or create. Create requires id and name |
+| GET, PATCH, DELETE | /agents/:id | Inspect, update or remove a worker |
+| GET | /agents/:id/tasks | Assigned tasks |
+| GET, POST | /templates | List or create using id, metadata and body |
+| GET, PATCH, DELETE | /templates/:id | Read, edit or remove a template |
+| GET | /events | SSE stream of snapshot invalidations |
+
+For example, POST /api/tasks with `{"title":"Review release notes","status":"todo"}`. To update, GET the task, then PATCH with `{"revision":"<hash you read>","priority":"high"}`. Metadata-only changes preserve the body. GET /tasks accepts status and agent query parameters. GET /state includes each task's availability, claim expiration flag, warnings, criteria counts and progress. General reads redact claim tokens.
+
+An SSE message has a types array. Fetch current state on notification and reconnection. A malformed task can be diagnosed through /workspace/diagnostics. Use HTTP status and error.code for control flow:
+
+```json
+{"error":{"code":"REVISION_CONFLICT","message":"The task has changed. Read it again before updating.","details":{}}}
+```
+
+400 indicates an invalid request, 404 a missing resource, 409 a coordination or revision conflict, 422 invalid metadata or relationships, and 503 unavailable workspace data. Local origin violations return 403, oversized bodies 413 and unsupported request body types 415.

@@ -1,0 +1,400 @@
+import { randomUUID } from 'node:crypto'
+import { compareAvailable, comparePosition, dependencyGraph, describeState, publicTask } from './graph.js'
+
+function fail(status, code, message, details) {
+  throw Object.assign(new Error(message), { status, code, details })
+}
+
+function entity(list, id, type) {
+  const found = list.find(item => item.id === id)
+  if (!found) fail(404, 'NOT_FOUND', `${type} '${id}' does not exist.`)
+  return found
+}
+
+function allowFields(input, fields) {
+  for (const key of Object.keys(input)) {
+    if (!fields.includes(key)) fail(400, 'UNKNOWN_FIELD', `Cannot set '${key}' in this operation.`)
+  }
+}
+
+const editable = ['title', 'type', 'priority', 'status', 'assignee', 'story_points', 'start_date', 'due_date',
+  'dependencies', 'tags', 'sprint', 'body', 'blocked_reason']
+const managed = ['id', 'claim', 'position', 'created_at', 'updated_at', 'revision', 'available', 'blocked',
+  'expired', 'criteria', 'progress', 'warnings', 'dependents']
+
+function requireRevision(task, revision) {
+  if (typeof revision !== 'string' || !revision) fail(400, 'REVISION_REQUIRED', 'Supply the current task revision.')
+  if (task.revision !== revision) fail(409, 'REVISION_CONFLICT', 'The task has changed. Read it again before updating.')
+}
+
+function columnHasRoom(raw, column, taskId) {
+  return column.wip_limit == null || raw.tasks.filter(t => t.status === column.id && t.id !== taskId).length < column.wip_limit
+}
+
+function requireRoom(raw, column, taskId) {
+  if (!columnHasRoom(raw, column, taskId)) fail(409, 'WIP_LIMIT', `Column '${column.name}' is at its WIP limit.`)
+}
+
+function requireUnclaimed(task) {
+  if (task.claim) fail(409, 'TASK_ALREADY_CLAIMED', 'Release or recover the reservation first.')
+}
+
+function checkRelations(raw, candidate) {
+  if (!raw.board.columns.some(c => c.id === candidate.status)) fail(422, 'INVALID_STATUS', 'Select an existing column.')
+  if (candidate.assignee != null && !raw.agents.some(a => a.id === candidate.assignee)) fail(422, 'UNKNOWN_ASSIGNEE', 'Select a registered agent.')
+  if (!Array.isArray(candidate.dependencies) || candidate.dependencies.some(d => typeof d !== 'string')) {
+    fail(422, 'INVALID_DEPENDENCIES', 'Dependencies must be an array of task identifiers.')
+  }
+  if (new Set(candidate.dependencies).size !== candidate.dependencies.length) fail(422, 'DUPLICATE_DEPENDENCY', 'Each dependency must be unique.')
+  const graph = dependencyGraph([...raw.tasks.filter(t => t.id !== candidate.id), candidate])
+  for (const id of candidate.dependencies) {
+    if (!graph.byId.has(id)) fail(422, 'MISSING_DEPENDENCY', `Unknown dependency '${id}'.`)
+  }
+  if (graph.cycles.has(candidate.id)) fail(422, 'DEPENDENCY_CYCLE', 'The dependencies would form a cycle.')
+}
+
+function selectColumn(raw, kind, task) {
+  let candidates = raw.board.columns.filter(c => c.kind === kind)
+  if (kind === 'pending') candidates = candidates.filter(c => c.claimable)
+  if (!candidates.length) fail(409, 'MISSING_WORKFLOW_COLUMN', `Configure a ${kind === 'pending' ? 'claimable pending' : kind} column first.`)
+  const selected = candidates.find(c => columnHasRoom(raw, c, task.id))
+  if (!selected) fail(409, 'WIP_LIMIT', `All ${kind} columns are at their WIP limits.`)
+  return selected
+}
+
+function insertionPosition(columnTasks, beforeId) {
+  const index = beforeId == null ? columnTasks.length : columnTasks.findIndex(t => t.id === beforeId)
+  if (index < 0) fail(422, 'INVALID_NEIGHBOR', 'The insertion target must belong to the destination column.')
+  const before = columnTasks[index - 1]?.position
+  const after = columnTasks[index]?.position
+  if (before == null && after == null) return 1000
+  const position = before == null ? after - 1000 : after == null ? before + 1000 : before / 2 + after / 2
+  return Number.isFinite(position) && (before == null || before < position) && (after == null || position < after) ? position : null
+}
+
+// Normalize only exhausted gaps. Change positions toward the left in ascending order,
+// then toward the right in descending order. Any persisted prefix preserves sort order.
+async function place(storage, raw, task, status, beforeId) {
+  const columnTasks = raw.tasks.filter(t => t.status === status).sort(comparePosition)
+  const otherTasks = () => columnTasks.filter(t => t.id !== task.id)
+  let position = insertionPosition(otherTasks(), beforeId)
+  if (position == null) {
+    const plans = columnTasks.map((t, i) => ({ t, target: (i + 1) * 1000 }))
+    const ordered = [...plans.filter(p => p.target < p.t.position), ...plans.filter(p => p.target > p.t.position).reverse()]
+    let count = 0
+    try {
+      for (const { t, target } of ordered) {
+        const saved = await storage.writeTask({ ...t, position: target, updated_at: new Date().toISOString() }, t.revision)
+        Object.assign(t, saved)
+        if (task.id === t.id) task.revision = saved.revision
+        count++
+      }
+    } catch (error) {
+      if (!count) throw error
+      fail(409, 'PARTIAL_REBALANCE', 'Some positions were normalized. Refresh and retry the move.', { files_updated: count })
+    }
+    position = insertionPosition(otherTasks(), beforeId)
+  }
+  task.position = position
+  task.status = status
+}
+
+function cleanTemplate(template) {
+  const data = { ...(template?.metadata || {}) }
+  for (const field of [...managed, 'body']) delete data[field]
+  return data
+}
+
+function nonempty(value, field) {
+  if (typeof value !== 'string' || !value.trim()) fail(422, 'REQUIRED_FIELD', `Provide a non-empty ${field}.`)
+  return value.trim()
+}
+
+async function createTask(storage, raw, input) {
+  allowFields(input, [...editable, 'template'])
+  const template = input.template ? entity(raw.templates, input.template, 'Template') : null
+  const { template: templateId, ...user } = input
+  let id
+  do { id = `TASK-${randomUUID()}` } while (raw.tasks.some(t => t.id === id))
+  const now = new Date().toISOString()
+  const task = { type: 'feature', priority: 'none', status: raw.board.columns[0].id, assignee: null, story_points: null,
+    dependencies: [], tags: [], start_date: null, due_date: null, sprint: null, blocked_reason: null,
+    ...cleanTemplate(template), body: template?.body || '', ...user,
+    id, claim: null, created_at: now, updated_at: now, position: 1000 }
+  checkRelations(raw, task)
+  requireRoom(raw, entity(raw.board.columns, task.status, 'Column'))
+  await place(storage, raw, task, task.status)
+  return publicTask(await storage.writeTask(task, null))
+}
+
+function verifyLease(task, input, now, requireAgent) {
+  if (!task.claim || task.claim.token !== input.token || ((input.agent != null || requireAgent) && task.claim.agent_id !== input.agent)) {
+    fail(409, 'INVALID_CLAIM', 'The token and agent must match the current reservation.')
+  }
+  if (Date.parse(task.claim.expires_at) <= now) fail(409, 'CLAIM_EXPIRED', 'This reservation expired and requires explicit recovery.')
+}
+
+function appendNote(task, label, value) {
+  if (value == null || value === '') return
+  const note = nonempty(value, label)
+  task.body = `${task.body.trimEnd()}\n\n### ${label}\n\n${note}\n`
+}
+
+async function coordinate(storage, raw, action, id, input) {
+  const now = Date.now()
+  const expiresAt = () => new Date(now + (raw.board.default_claim_minutes ?? 60) * 60_000).toISOString()
+  if (action === 'claim' || action === 'claim-next') {
+    const agent = entity(raw.agents, input.agent, 'Agent')
+    const views = describeState(raw, storage.root, agent.id, now).tasks
+    if (action === 'claim-next') {
+      id = views.filter(t => t.available).sort(compareAvailable)[0]?.id
+      if (!id) fail(409, 'NO_AVAILABLE_TASK', 'No task is available for this agent.')
+    }
+    const task = { ...entity(raw.tasks, id, 'Task') }
+    requireUnclaimed(task)
+    if (task.assignee && task.assignee !== agent.id) fail(409, 'ASSIGNMENT_CONFLICT', 'This task is assigned to another agent.')
+    const concurrent = raw.tasks.filter(t => t.claim?.agent_id === agent.id && Date.parse(t.claim.expires_at) > now).length
+    if (concurrent >= agent.max_concurrent_tasks) fail(409, 'AGENT_LIMIT', 'The agent has reached its concurrent reservation limit.')
+    const column = selectColumn(raw, 'active', task)
+    if (!entity(views, id, 'Task').available) fail(409, 'TASK_UNAVAILABLE', 'The task state or its prerequisites prevent claiming.')
+    const token = randomUUID()
+    task.claim = { agent_id: agent.id, token, claimed_at: new Date(now).toISOString(), expires_at: expiresAt() }
+    task.updated_at = task.claim.claimed_at
+    task.assignee = agent.id
+    await place(storage, raw, task, column.id)
+    const saved = await storage.writeTask(task, task.revision)
+    return { ...publicTask(saved), token, expires_at: saved.claim.expires_at }
+  }
+
+  const task = { ...entity(raw.tasks, id, 'Task') }
+  if (input.revision !== undefined) requireRevision(task, input.revision)
+  const column = entity(raw.board.columns, task.status, 'Column')
+  if (['renew', 'release', 'submit', 'block'].includes(action)) {
+    verifyLease(task, input, now, action === 'renew')
+  }
+  let destination
+  switch (action) {
+    case 'renew':
+      task.claim = { ...task.claim, expires_at: expiresAt() }
+      break
+    case 'submit':
+      destination = 'review'
+      appendNote(task, 'Implementation notes', input.notes)
+      appendNote(task, 'Test results', input.test_results)
+      break
+    case 'block':
+      task.blocked_reason = nonempty(input.reason, 'blocking reason')
+      destination = 'blocked'
+      break
+    case 'release':
+      destination = 'pending'
+      break
+    case 'recover':
+      if (!task.claim || Date.parse(task.claim.expires_at) > now) fail(409, 'RECOVERY_REFUSED', 'Only an expired reservation can be recovered.')
+      destination = 'pending'
+      break
+    case 'approve':
+    case 'reject':
+      requireUnclaimed(task)
+      if (column.kind !== 'review') fail(409, 'NOT_UNDER_REVIEW', 'Only work under review can receive this decision.')
+      destination = action === 'approve' ? 'completed' : 'pending'
+      if (action === 'reject') appendNote(task, 'Review feedback', nonempty(input.reason, 'rejection reason'))
+      break
+    case 'resolve':
+      requireUnclaimed(task)
+      if (!task.blocked_reason && column.kind !== 'blocked') fail(409, 'NOT_BLOCKED', 'This task has no reported blocker.')
+      destination = 'pending'
+      task.blocked_reason = null
+      break
+    default:
+      fail(404, 'UNKNOWN_ACTION', 'Unknown coordination action.')
+  }
+  if (destination) {
+    await place(storage, raw, task, selectColumn(raw, destination, task).id)
+    task.claim = null
+  }
+  task.updated_at = new Date(now).toISOString()
+  const saved = await storage.writeTask(task, task.revision)
+  if (action === 'renew') return { ...publicTask(saved), token: saved.claim.token, expires_at: saved.claim.expires_at }
+  return publicTask(saved)
+}
+
+async function mutateTask(storage, raw, action, id, input) {
+  if (action === 'create') return createTask(storage, raw, input)
+  if (!['update', 'delete', 'move'].includes(action)) return coordinate(storage, raw, action, id, input)
+  const original = entity(raw.tasks, id, 'Task')
+  requireRevision(original, input.revision)
+  if (action === 'delete') {
+    requireUnclaimed(original)
+    const dependent = raw.tasks.find(t => t.dependencies.includes(id))
+    if (dependent) fail(409, 'REFERENCED_TASK', `Remove the dependency from ${dependent.id} before deleting this task.`)
+    await storage.deleteTask(id, input.revision)
+    return
+  }
+  allowFields(input, action === 'move' ? ['revision', 'status', 'before_id'] : [...editable, 'revision', 'agent', 'token'])
+  if (action === 'move' && !input.status) fail(400, 'STATUS_REQUIRED', 'Specify a destination column.')
+  if (input.token != null || input.agent != null) verifyLease(original, input, Date.now(), false)
+  const { revision, token, agent, before_id: beforeId, ...fields } = input
+  const task = { ...original, ...fields }
+  const changedDependency = JSON.stringify(task.dependencies) !== JSON.stringify(original.dependencies)
+  if (task.claim && (task.status !== original.status || task.assignee !== original.assignee || changedDependency
+    || task.blocked_reason !== original.blocked_reason)) requireUnclaimed(task)
+  checkRelations(raw, task)
+  if (action === 'move' || task.status !== original.status) {
+    if (task.status !== original.status) requireRoom(raw, entity(raw.board.columns, task.status, 'Column'), id)
+    await place(storage, raw, task, task.status, beforeId)
+  }
+  task.updated_at = new Date().toISOString()
+  return publicTask(await storage.writeTask(task, task.revision))
+}
+
+async function updateBoard(storage, raw, input) {
+  allowFields(input, ['name', 'description', 'columns', 'default_claim_minutes'])
+  const board = { ...raw.board, ...input }
+  if (Object.hasOwn(input, 'columns')) {
+    if (!Array.isArray(input.columns)) fail(422, 'INVALID_COLUMNS', 'Expected an ordered array of columns.')
+    board.columns = input.columns.map(c => {
+      const id = typeof c === 'string' ? c : c?.id
+      const original = entity(raw.board.columns, id, 'Column')
+      return typeof c === 'string' ? original : { ...original, ...c }
+    })
+    if (new Set(board.columns.map(c => c.id)).size !== raw.board.columns.length || board.columns.length !== raw.board.columns.length) {
+      fail(422, 'INVALID_COLUMNS', 'Include every existing column exactly once.')
+    }
+    for (const c of board.columns) {
+      if (c.kind !== 'active' && raw.tasks.some(t => t.status === c.id && t.claim)) {
+        fail(409, 'ACTIVE_CLAIMS', 'Resolve reservations before changing the column kind.')
+      }
+    }
+  }
+  await storage.writeBoard(board)
+  return board
+}
+
+async function mutateColumn(storage, raw, action, id, input) {
+  let columns = [...raw.board.columns]
+  let result
+  if (action === 'create') {
+    allowFields(input, ['id', 'name', 'color', 'wip_limit', 'kind', 'claimable'])
+    result = { color: '#64748b', kind: 'pending', claimable: false, wip_limit: null, ...input, id: input.id ?? `col-${randomUUID()}` }
+    if (columns.some(c => c.id === result.id)) fail(409, 'DUPLICATE_COLUMN', 'This column identifier is in use.')
+    columns.push(result)
+  } else {
+    const column = entity(columns, id, 'Column')
+    if (action === 'update') {
+      allowFields(input, ['name', 'color', 'wip_limit', 'kind', 'claimable'])
+      result = { ...column, ...input }
+      columns = columns.map(c => c.id === id ? result : c)
+      await updateBoard(storage, raw, { columns })
+      return result
+    }
+    if (action !== 'delete') fail(404, 'UNKNOWN_ACTION', 'Unknown column operation.')
+    columns = columns.filter(c => c.id !== id)
+    if (['pending', 'active', 'completed'].includes(column.kind) && !columns.some(c => c.kind === column.kind)) {
+      fail(422, 'REQUIRED_COLUMN_KIND', `Keep at least one ${column.kind} column.`)
+    }
+    const members = raw.tasks.filter(t => t.status === id).sort(comparePosition)
+    if (members.length) {
+      if (!input.move_to) fail(409, 'COLUMN_NOT_EMPTY', 'Move the tasks out first or provide move_to.')
+      const destination = entity(columns, input.move_to, 'Destination column')
+      if (members.some(t => t.claim)) fail(409, 'ACTIVE_CLAIMS', 'Resolve reservations in this column first.')
+      if (destination.wip_limit != null && members.length + raw.tasks.filter(t => t.status === destination.id).length > destination.wip_limit) {
+        fail(409, 'WIP_LIMIT', 'The destination cannot hold all of these tasks.')
+      }
+      let count = 0
+      try {
+        for (const original of members) {
+          const task = { ...original, updated_at: new Date().toISOString() }
+          await place(storage, raw, task, destination.id)
+          Object.assign(original, await storage.writeTask(task, task.revision))
+          count++
+        }
+        await storage.writeBoard({ ...raw.board, columns })
+        return
+      } catch (error) {
+        if (!count) throw error
+        fail(409, 'PARTIAL_COLUMN_MOVE', 'The source column was retained. Refresh and retry to move any remaining tasks.', { moved: count })
+      }
+    }
+  }
+  await storage.writeBoard({ ...raw.board, columns })
+  return result
+}
+
+async function mutateAgent(storage, raw, action, id, input) {
+  const agents = [...raw.agents]
+  let result
+  if (action === 'create') {
+    allowFields(input, ['id', 'name', 'color', 'description', 'skills', 'max_concurrent_tasks'])
+    result = { color: '#3b82f6', description: '', skills: [], max_concurrent_tasks: 1, ...input }
+    if (agents.some(a => a.id === result.id)) fail(409, 'DUPLICATE_AGENT', 'This agent identifier is in use.')
+    agents.push(result)
+  } else {
+    const agent = entity(agents, id, 'Agent')
+    const index = agents.indexOf(agent)
+    if (action === 'update') {
+      allowFields(input, ['name', 'color', 'description', 'skills', 'max_concurrent_tasks'])
+      result = { ...agent, ...input }
+      agents[index] = result
+    } else if (action === 'delete') {
+      if (raw.tasks.some(t => t.assignee === id || t.claim?.agent_id === id)) {
+        fail(409, 'AGENT_IN_USE', 'Resolve assignments and reservations before deleting the agent.')
+      }
+      agents.splice(index, 1)
+    } else fail(404, 'UNKNOWN_ACTION', 'Unknown agent operation.')
+  }
+  await storage.writeAgents(agents)
+  return result
+}
+
+async function mutateTemplate(storage, raw, action, id, input) {
+  if (action === 'create') {
+    id = nonempty(input.id, 'template identifier')
+    if (raw.diagnostics.some(issue => issue.file === 'templates/' + id + '.md')) {
+      fail(409, 'INVALID_TEMPLATE_EXISTS', 'Repair the existing template file before editing it.')
+    }
+    if (raw.templates.some(t => t.id === id)) fail(409, 'DUPLICATE_TEMPLATE', 'This template identifier is in use.')
+  } else {
+    entity(raw.templates, id, 'Template')
+    if (action === 'delete') return storage.deleteTemplate(id)
+    if (action !== 'update') fail(404, 'UNKNOWN_ACTION', 'Unknown template operation.')
+  }
+  allowFields(input, action === 'create' ? ['id', 'metadata', 'body'] : ['metadata', 'body'])
+  const template = { metadata: {}, body: '', ...raw.templates.find(t => t.id === id), ...input, id }
+  await storage.writeTemplate(id, { metadata: template.metadata, body: template.body })
+  return template
+}
+
+export function createService(storage) {
+  // One queue per workspace owner. Each operation reads files *after* the preceding
+  // mutation settles. A rejected operation must never poison subsequent requests.
+  let tail = Promise.resolve()
+  async function run(resource, action, id, input) {
+    if (!input || typeof input !== 'object' || Array.isArray(input)) fail(400, 'INVALID_INPUT', 'Expected a JSON object.')
+    const raw = await storage.snapshot()
+    if (!raw.board || raw.diagnostics.some(d => !d.file?.startsWith('templates/'))) {
+      fail(503, 'WORKSPACE_INVALID', 'Repair invalid workspace files before changing coordinated data.', { diagnostics: raw.diagnostics })
+    }
+    switch (resource) {
+      case 'tasks': return mutateTask(storage, raw, action, id, input)
+      case 'board':
+        if (action === 'update') return updateBoard(storage, raw, input)
+        break
+      case 'columns': return mutateColumn(storage, raw, action, id, input)
+      case 'agents': return mutateAgent(storage, raw, action, id, input)
+      case 'templates': return mutateTemplate(storage, raw, action, id, input)
+    }
+    fail(404, 'UNKNOWN_OPERATION', 'Unknown workspace operation.')
+  }
+  return {
+    async state(agentId) {
+      await tail
+      return describeState(await storage.snapshot(), storage.root, agentId)
+    },
+    mutate(resource, action, id, input = {}) {
+      const result = tail.then(() => run(resource, action, id, input))
+      tail = result.catch(() => {})
+      return result
+    }
+  }
+}
