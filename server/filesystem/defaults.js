@@ -50,6 +50,13 @@ The supervisor runs \`mkanban serve\` in the canonical workspace. Use its API or
 CLI for coordinated mutations, including assignment and dependency changes.
 Editing files directly bypasses concurrency checks.
 
+## MCP clients
+
+Connect using the stdio command mkanban mcp --workspace PATH. Read
+mkanban://workspace/guide for these instructions and discover tool schemas
+with tools/list. Use claim_next, task_renew and task_submit for the same
+reservation lifecycle as the CLI. Keep the coordination server running.
+
 ## Claim, implement and review
 
 1. Look up your registered ID with \`mkanban agent list --json\`.

@@ -24,7 +24,7 @@ The command initializes missing files in the current directory, binds the server
 mkanban --workspace /path/to/project --port 8080 --no-open
 ```
 
-To distribute a local npm archive, run `npm pack` in the source checkout. Install the resulting archive with `npm install -g ./mkanban-1.0.0.tgz`. The package ships the built interface, icons and fonts.
+To distribute a local npm archive, run `npm pack` in the source checkout. Install the resulting archive with `npm install -g ./mkanban-1.1.0.tgz`. The package ships the built interface, icons and fonts.
 
 ## First task
 
@@ -69,3 +69,7 @@ For UI hot reload, start the CLI on its default port in a scratch project, run `
 ## Platform verification
 
 The build, Chromium flows and global npm archive installation were exercised on Linux. Native Windows and macOS execution remain unverified. On either system, use the same npm commands from this guide, then start the installed CLI from a new temporary directory and check that its .kanban directory is created there. On Windows, use a local NTFS volume. On macOS, use a local APFS volume. Exit the server normally before deleting the temporary project.
+
+## Model Context Protocol
+
+Connect a local MCP client using `mkanban mcp --workspace /absolute/path/to/project` over standard input/output. Start the project's normal coordination server for mutations. MCP clients share reservations, revisions and limits with CLI and browser clients. See the [MCP configuration, tools, resources and examples](docs/mcp.md).

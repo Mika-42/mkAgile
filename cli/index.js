@@ -146,5 +146,9 @@ export async function main(argv = process.argv) {
     .action(async ({skills, maxConcurrentTasks, ...opts}) => output(await (await client()).write('agents', 'POST', {
       ...opts, skills: skills?.split(',').map(s => s.trim()), max_concurrent_tasks: maxConcurrentTasks
     })))
+  cli.command('mcp').description('Expose the selected workspace over MCP stdio').action(async () => {
+    const {serveMcp} = await import('./mcp.js')
+    await serveMcp(cli.opts().workspace, pkg.version)
+  })
   await cli.parseAsync(argv)
 }

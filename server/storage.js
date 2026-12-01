@@ -269,7 +269,7 @@ export async function openStorage(workspace, { initialize = false } = {}) {
   }
 
   if (initialize) await init()
-  return { root, base, init, snapshot, acquire, publishRuntime, release, readRuntime, writeTask, deleteTask, writeBoard, writeAgents, writeTemplate, deleteTemplate }
+  return { root, base, init, snapshot, readGuide: () => read(["AGENTS.md"]), acquire, publishRuntime, release, readRuntime, writeTask, deleteTask, writeBoard, writeAgents, writeTemplate, deleteTemplate }
 }
 
 export async function readRuntime(workspace) {

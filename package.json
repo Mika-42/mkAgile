@@ -1,6 +1,6 @@
 {
   "name": "mkanban",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "A local, file-based Kanban and Gantt workspace for coordinating humans and coding agents.",
   "type": "module",
   "license": "UNLICENSED",
@@ -28,11 +28,13 @@
     "prepack": "npm run build"
   },
   "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
     "chokidar": "^4.0.3",
     "commander": "^13.1.0",
     "express": "^5.1.0",
     "gray-matter": "^4.0.3",
-    "js-yaml": "^4.1.1"
+    "js-yaml": "^4.1.1",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@fontsource-variable/dm-sans": "^5.3.0",
