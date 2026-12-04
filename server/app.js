@@ -1,4 +1,5 @@
 import express from 'express'
+import {attribution} from './activity.js'
 import {fileURLToPath} from 'node:url'
 
 const dist = fileURLToPath(new URL('../dist/', import.meta.url))
@@ -9,6 +10,12 @@ function find(items, id) {
   const item = items.find(item => item.id === id)
   if (!item) throw fail(404, 'NOT_FOUND', 'The requested resource does not exist.')
   return item
+}
+function requestIdentity(req, mcp = false) {
+  let actor
+  try { actor = decodeURIComponent(req.get('X-MKanban-Actor') || '') }
+  catch { throw fail(400,'INVALID_ACTOR','Invalid encoded actor name.') }
+  return attribution(mcp ? 'mcp' : req.get('X-MKanban-Source') || 'api', actor, req.get('X-MKanban-Session'))
 }
 function safeLocalRequest(req, res, next) {
   const host = req.headers.host
@@ -46,6 +53,11 @@ export function createApp({storage, service, events}) {
     next()
   }, express.json({limit: '1mb', strict: true}))
   app.get('/api/events', events.connect)
+  app.get('/api/history', asyncHandler(async (req,res) => res.json(await service.history(req.query))))
+  app.post('/api/mcp/:tool', asyncHandler(async (req,res) => {
+    const result = await service.callTool(req.params.tool, req.body ?? {}, requestIdentity(req,true))
+    res.json(result)
+  }))
   app.get('/api/workspace', (_req, res) => res.json({workspace: storage.root}))
   function read(route, select) {
     app.get('/api/' + route, asyncHandler(async (req, res) => {
@@ -78,7 +90,7 @@ export function createApp({storage, service, events}) {
     app[method]('/api/' + route, asyncHandler(async (req, res) => {
       const input = req.body ?? {}
       if (typeof input !== 'object' || Array.isArray(input)) throw fail(400, 'INVALID_BODY', 'Expected a JSON object.')
-      const value = await service.mutate(resource, action, req.params.id ?? null, input)
+      const value = await service.mutate(resource, action, req.params.id ?? null, input, requestIdentity(req))
       if (action === 'delete') return res.status(204).end()
       res.status(action === 'create' ? 201 : 200).json(value)
     }))
@@ -96,7 +108,7 @@ export function createApp({storage, service, events}) {
   }
   app.use('/api', (_req, _res, next) => next(fail(404, 'NOT_FOUND', 'Unknown API endpoint.')))
   app.use(express.static(dist, {index: 'index.html', dotfiles: 'deny'}))
-  app.get(/^\/(?:overview|kanban|board|gantt|agents|tasks|settings)?\/?$/, (_req, res) =>
+  app.get(/^\/(?:overview|kanban|board|gantt|agents|tasks|history|settings)?\/?$/, (_req, res) =>
     res.sendFile('index.html', {root: dist}))
   app.use((error, _req, res, next) => {
     if (res.headersSent) return next(error)

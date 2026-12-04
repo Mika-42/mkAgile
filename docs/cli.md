@@ -6,6 +6,9 @@ Run commands inside the coordination project, or pass the global option `--works
 | --- | --- |
 | mkanban [serve] [--port PORT] [--no-open] | Initialize and start the loopback server |
 | init | Initialize missing workspace files |
+| mcp | Expose local project tools on stdio, including writes with the UI closed |
+| skill / skill install [--directory ROOT] | Locate the planning skill or install it once for all DeepSeek Harness projects |
+| history [--type TYPE] [--entity-id ID] [--source SOURCE] [--by NAME] [--calls] | Read a page of history with or without a running server |
 | status / validate | Summarize project or return diagnostics |
 | task list [--available] [--agent ID] [--status COLUMN] | List matching tasks |
 | task show ID | Read the body, metadata and revision |
@@ -24,4 +27,6 @@ Run commands inside the coordination project, or pass the global option `--works
 | agent list / agent show ID / agent status ID | Inspect workers and their workload |
 | agent add --id ID --name NAME | Register a worker |
 
-Move, assign and delete accept an explicit revision. If omitted the CLI reads the current one before writing. Edit requires the revision you originally read. A live server is required for writes other than initialization. If a write times out, inspect current state before retrying. For a structured list, use `mkanban task list --available --json` and read the tasks array. Claim-next ranks by priority, due date, position and ID.
+Move, assign and delete accept an explicit revision. If omitted the CLI reads the current one before writing. Edit requires the revision you originally read. CLI task and agent mutations use the UI server. The MCP command handles all of its own tools with the UI open or closed. If a write times out, inspect current state before retrying. For a structured list, use `mkanban task list --available --json` and read the tasks array. Claim-next ranks by priority, due date, position and ID.
+
+Use `--actor NAME` or `MKANBAN_ACTOR` to set the author of coordinated changes. History accepts `--limit` and `--before` for pagination. The plain `skill` command prints the bundled SKILL.md path. `skill install` honors `DSH_HOME` and preserves a customized skill already present at the destination.

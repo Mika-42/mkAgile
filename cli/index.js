@@ -1,8 +1,11 @@
 import {Command, InvalidArgumentError} from 'commander'
 import {readFile} from 'node:fs/promises'
 import {spawn} from 'node:child_process'
+import {userInfo} from 'node:os'
 import {workspaceClient} from './client.js'
 import {startServer} from '../server/index.js'
+import {attribution} from '../server/activity.js'
+import {installSkill, skillPath} from './skill.js'
 
 function integer(value) {
   if (!/^\d+$/.test(value) || !Number.isSafeInteger(Number(value))) throw new InvalidArgumentError('Expected a nonnegative integer.')
@@ -27,18 +30,32 @@ export async function main(argv = process.argv) {
   const cli = new Command().name('mkanban').version(pkg.version)
     .description('Local task coordination for people and agents')
     .option('--workspace <directory>', 'coordination workspace', process.cwd())
+    .option('--actor <name>', 'identity recorded in workspace history', process.env.MKANBAN_ACTOR)
     .option('--port <port>', 'loopback HTTP port', integer, 7331)
     .option('--no-open', 'skip opening the default browser')
     .option('--json', 'write machine-readable JSON to stdout')
     .showHelpAfterError()
-  const client = () => workspaceClient(cli.opts().workspace)
+  const identity = () => attribution('cli',cli.opts().actor || userInfo().username)
+  const client = () => workspaceClient(cli.opts().workspace, identity())
   function output(value) {
     const json = cli.opts().json
     process.stdout.write(JSON.stringify(value, null, json ? 0 : 2) + '\n')
   }
   async function serve() {
     const options = cli.opts()
-    const server = await startServer(options.workspace, {port: options.port})
+    let server
+    try { server = await startServer(options.workspace, {port:options.port,identity:identity()}) }
+    catch (issue) {
+      if (issue.code !== 'WORKSPACE_OWNED') throw issue
+      const current=await client()
+      const runtime=await current.storage.readRuntime()
+      if (!runtime || !await current.online()) throw issue
+      const url='http://127.0.0.1:'+runtime.port
+      if (options.json) output({workspace:current.storage.root,url,reused:true})
+      else process.stderr.write('MKanban is already serving this workspace at '+url+'\n')
+      if (options.open) openBrowser(url)
+      return
+    }
     const url = 'http://127.0.0.1:' + server.port
     if (options.json) output({workspace: server.storage.root, url})
     else process.stderr.write('MKanban is serving ' + server.storage.root + ' at ' + url + '\n')
@@ -55,8 +72,8 @@ export async function main(argv = process.argv) {
   cli.command('init').description('Initialize missing workspace files').action(async () => {
     const {storage, online} = await client()
     if (!await online()) {
-      await storage.acquire()
-      try { await storage.init() } finally { await storage.release() }
+      await storage.acquire('init')
+      try { await storage.init(identity()) } finally { await storage.release() }
     }
     const snapshot = await storage.snapshot()
     if (snapshot.diagnostics.length) {
@@ -70,6 +87,14 @@ export async function main(argv = process.argv) {
     output({workspace: local.storage.root, running: await local.online(), name: s.board?.name, tasks: s.tasks.length,
       available: s.tasks.filter(t => t.available).length, agents: s.agents.length, diagnostics: s.diagnostics.length})
   })
+  cli.command('history').description('Read workspace changes in reverse chronological order')
+    .option('--type <type>').option('--entity-id <id>').option('--source <source>').option('--by <name>', 'filter by actor')
+    .option('--before <sequence>', 'exclusive history cursor', integer).option('--limit <count>', 'page size', integer)
+    .option('--calls', 'include read-only tools, failures and no-ops')
+    .action(async ({entityId,by,...filters}) => {
+      const query={...filters,...(entityId ? {entity_id:entityId}:{}),...(by ? {actor:by}:{})}
+      output(await (await client()).history(query))
+    })
   cli.command('validate').description('Check workspace files and dependency relationships').action(async () => {
     const state = await (await client()).state()
     const valid = !state.diagnostics.length
@@ -148,7 +173,16 @@ export async function main(argv = process.argv) {
     })))
   cli.command('mcp').description('Expose the selected workspace over MCP stdio').action(async () => {
     const {serveMcp} = await import('./mcp.js')
-    await serveMcp(cli.opts().workspace, pkg.version)
+    const pinned = cli.getOptionValueSource('workspace') === 'cli'
+    await serveMcp(pinned ? cli.opts().workspace : undefined, pkg.version, cli.opts().actor)
   })
+  function showSkill(path) {
+    if (cli.opts().json) output({path})
+    else process.stdout.write(path + '\n')
+  }
+  const skill = cli.command('skill').description('Locate or install the planning skill').action(() => showSkill(skillPath))
+  skill.command('install').description('Install /plan-kanban for all DeepSeek Harness projects')
+    .option('--directory <path>', 'install into another skill root')
+    .action(async ({directory}) => showSkill(await installSkill(directory)))
   await cli.parseAsync(argv)
 }

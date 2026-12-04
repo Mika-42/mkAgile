@@ -4,11 +4,11 @@ import {watchWorkspace} from './events.js'
 import {openStorage} from './storage.js'
 import {createService} from './service.js'
 
-export async function startServer(workspace = process.cwd(), {port = 7331} = {}) {
+export async function startServer(workspace = process.cwd(), {port = 7331, identity} = {}) {
   if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error('Port must be an integer between 0 and 65535.')
   const storage = await openStorage(workspace)
   await storage.acquire()
-  let events
+  let events, service
   let server
   let closing
   async function shutdown() {
@@ -19,14 +19,19 @@ export async function startServer(workspace = process.cwd(), {port = 7331} = {})
     await events?.close()
     server?.closeIdleConnections()
     await drained
+    await service?.drain()
     await storage.release()
   }
   const close = () => closing ??= shutdown()
   try {
-    await storage.init()
-    const service = createService(storage)
+    await storage.init(identity)
+    service = createService(storage, {online:true,onActivity(dataChanged) {
+      events?.invalidate('history.updated')
+      if (dataChanged) events?.invalidate('workspace.updated')
+    }})
     await service.state()
-    events = await watchWorkspace(storage.root)
+    events = await watchWorkspace(storage.root, files => service.observe(files))
+    await service.observe()
     const app = createApp({storage, service, events})
     server = http.createServer(app)
     await new Promise((resolve, reject) => {

@@ -43,8 +43,37 @@ test('MCP stdio discovery, configuration, CLI contention, review and offline beh
     expect((await call('task_update',{id:task.id,revision:task.revision,title:'stale'})).structuredContent.error.code).toBe('REVISION_CONFLICT')
     await stop(owner)
     expect((await ok('workspace_status')).online).toBe(false)
-    expect((await call('agent_delete',{id:'writer'})).structuredContent.error.code).toBe('SERVER_UNAVAILABLE')
+    expect((await call('agent_delete',{id:'writer'})).structuredContent.error.code).toBe('AGENT_IN_USE')
     await start()
     expect((await ok('task_get',{id:task.id})).status).toBe('done')
   } finally {await client.close()}
+})
+
+test('path-free MCP follows host roots and falls back to the launch directory for hosts without roots', async context => {
+  const {ListRootsRequestSchema} = await import('@modelcontextprotocol/sdk/types.js')
+  const {pathToFileURL} = await import('node:url')
+  const a = await testWorkspace(context)
+  const b = await testWorkspace(context)
+  await Promise.all([a.start(), b.start()])
+  const bin = fileURLToPath(new URL('../../bin/mkanban.js', import.meta.url))
+  for (const advertise of [false,true]) {
+    const client = new Client({name:'project-host',version:'1'}, {capabilities:advertise ? {roots:{}} : {}})
+    let roots = [{uri:pathToFileURL(b.workspace).href}]
+    if (advertise) client.setRequestHandler(ListRootsRequestSchema, () => ({roots}))
+    await client.connect(new StdioClientTransport({command:process.execPath,args:[bin,'mcp'],cwd:a.workspace}))
+    try {
+      const status = async (args={}) => (await client.callTool({name:'workspace_status',arguments:args})).structuredContent
+      expect((await status()).workspace).toBe(advertise ? b.workspace : a.workspace)
+      if (advertise) {
+        expect((await status({project_dir:a.workspace})).error.code).toBe('WORKSPACE_MISMATCH')
+        roots.push({uri:pathToFileURL(a.workspace).href})
+        expect((await status()).error.code).toBe('WORKSPACE_AMBIGUOUS')
+        expect((await status({project_dir:b.workspace})).workspace).toBe(b.workspace)
+        roots.shift()
+        expect((await status()).workspace).toBe(a.workspace)
+        roots=[]
+        expect((await status()).workspace).toBe(a.workspace)
+      } else expect((await status({project_dir:b.workspace})).workspace).toBe(b.workspace)
+    } finally { await client.close() }
+  }
 })

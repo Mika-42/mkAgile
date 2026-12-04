@@ -3,10 +3,10 @@ import {createService} from '../server/service.js'
 
 const unavailable = () => Object.assign(
   new Error('No MKanban server is available for this workspace. Start mkanban serve in this workspace first.'),
-  {code: 'SERVER_UNAVAILABLE', status: 503}
+  {code: 'SERVER_UNAVAILABLE', status: 503, beforeDispatch:true}
 )
 
-export async function workspaceClient(workspace) {
+export async function workspaceClient(workspace, identity = {source:'cli'}) {
   const storage = await openStorage(workspace)
   const runtime = await storage.readRuntime()
   const port = runtime?.port
@@ -16,7 +16,10 @@ export async function workspaceClient(workspace) {
     let response
     try {
       response = await fetch(base + route, {
-        method, headers: {'Content-Type': 'application/json', 'X-MKanban-Workspace': encodeURIComponent(storage.root)},
+        method, headers: {'Content-Type': 'application/json', 'X-MKanban-Workspace': encodeURIComponent(storage.root),
+          'X-MKanban-Source':identity.source,
+          ...(identity.actor ? {'X-MKanban-Actor':encodeURIComponent(identity.actor)} : {}),
+          ...(identity.session ? {'X-MKanban-Session':identity.session} : {})},
         redirect: 'error', signal: AbortSignal.timeout(30000),
         ...(body === undefined ? {} : {body: JSON.stringify(body)})
       })
@@ -27,7 +30,7 @@ export async function workspaceClient(workspace) {
     if (response.status === 204) return {deleted: true}
     const payload = await response.json()
     if (!response.ok) throw Object.assign(new Error(payload.error?.message || response.statusText), {
-      code: payload.error?.code || 'HTTP_ERROR', status: response.status
+      code: payload.error?.code || 'HTTP_ERROR', status: response.status, details: payload.error?.details
     })
     return payload
   }
@@ -51,6 +54,10 @@ export async function workspaceClient(workspace) {
     async write(route, method, body) {
       if (!await online()) throw unavailable()
       return request(route, method, body)
+    },
+    async history(query) {
+      if (await online()) return request('history?' + new URLSearchParams(query))
+      return storage.history.readOnly(query)
     },
     async currentTask(id) {
       if (!await online()) throw unavailable()

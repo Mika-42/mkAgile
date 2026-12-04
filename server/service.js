@@ -1,4 +1,7 @@
 import { randomUUID } from 'node:crypto'
+import { applyPlan } from './plan.js'
+import { workspaceTools } from './mcp-tools.js'
+import { attribution, entityTarget, operation } from './activity.js'
 import { compareAvailable, comparePosition, dependencyGraph, describeState, publicTask } from './graph.js'
 
 function fail(status, code, message, details) {
@@ -101,7 +104,7 @@ async function place(storage, raw, task, status, beforeId) {
 
 function cleanTemplate(template) {
   const data = { ...(template?.metadata || {}) }
-  for (const field of [...managed, 'body']) delete data[field]
+  for (const field of [...managed, 'body', 'plan']) delete data[field]
   return data
 }
 
@@ -110,7 +113,7 @@ function nonempty(value, field) {
   return value.trim()
 }
 
-async function createTask(storage, raw, input) {
+async function createTask(storage, raw, input, plan) {
   allowFields(input, [...editable, 'template'])
   const template = input.template ? entity(raw.templates, input.template, 'Template') : null
   const { template: templateId, ...user } = input
@@ -120,7 +123,7 @@ async function createTask(storage, raw, input) {
   const task = { type: 'feature', priority: 'none', status: raw.board.columns[0].id, assignee: null, story_points: null,
     dependencies: [], tags: [], start_date: null, due_date: null, sprint: null, blocked_reason: null,
     ...cleanTemplate(template), body: template?.body || '', ...user,
-    id, claim: null, created_at: now, updated_at: now, position: 1000 }
+    ...(plan ? {plan} : {}), id, claim: null, created_at: now, updated_at: now, position: 1000 }
   checkRelations(raw, task)
   requireRoom(raw, entity(raw.board.columns, task.status, 'Column'))
   await place(storage, raw, task, task.status)
@@ -365,7 +368,7 @@ async function mutateTemplate(storage, raw, action, id, input) {
   return template
 }
 
-export function createService(storage) {
+export function createService(storage, {online = false, onActivity = () => {}} = {}) {
   // One queue per workspace owner. Each operation reads files *after* the preceding
   // mutation settles. A rejected operation must never poison subsequent requests.
   let tail = Promise.resolve()
@@ -376,6 +379,9 @@ export function createService(storage) {
       fail(503, 'WORKSPACE_INVALID', 'Repair invalid workspace files before changing coordinated data.', { diagnostics: raw.diagnostics })
     }
     switch (resource) {
+      case 'plans':
+        if (action === 'apply') return applyPlan(storage, raw, input, createTask)
+        break
       case 'tasks': return mutateTask(storage, raw, action, id, input)
       case 'board':
         if (action === 'update') return updateBoard(storage, raw, input)
@@ -386,15 +392,44 @@ export function createService(storage) {
     }
     fail(404, 'UNKNOWN_OPERATION', 'Unknown workspace operation.')
   }
+  function enqueue(fn) {
+    const result = tail.then(async () => {
+      const cursor = storage.history.head
+      const previousChange = storage.history.lastChange
+      try { return await fn() }
+      finally { if (storage.history.head !== cursor) onActivity(storage.history.lastChange !== previousChange) }
+    })
+    tail = result.catch(() => {})
+    return result
+  }
+
+  const readState = async agent => describeState(await storage.snapshot(), storage.root, agent)
+  const project = {root:storage.root, online, state:readState, mutate:run, history:storage.history.list}
   return {
     async state(agentId) {
       await tail
-      return describeState(await storage.snapshot(), storage.root, agentId)
+      return readState(agentId)
     },
-    mutate(resource, action, id, input = {}) {
-      const result = tail.then(() => run(resource, action, id, input))
-      tail = result.catch(() => {})
-      return result
+    history(query) { return enqueue(() => storage.history.list(query)) },
+    observe(files) {
+      return enqueue(async () => storage.history.observe(files ?? await storage.auditPaths()))
+    },
+    drain: () => tail,
+    mutate(resource, action, id, input = {}, identity = attribution()) {
+      const context=operation(identity,resource+'.'+action,entityTarget(resource,id ?? input?.id))
+      return enqueue(() => storage.history.run(context,()=>run(resource,action,id,input)))
+    },
+    callTool(name, input, identity) {
+      const tool=workspaceTools.get(name)
+      if (!tool) fail(404,'UNKNOWN_TOOL','Unknown MKanban tool.')
+      const context=operation(identity,name,tool.target?.(input))
+      return enqueue(() => storage.history.run(context,async ()=>{
+        const parsed=tool.schema.safeParse(input)
+        if (!parsed.success) fail(422,'INVALID_TOOL_INPUT',parsed.error.issues.map(i=>i.path.join('.')+' '+i.message).join(', '))
+        const {as_actor,project_dir,...args}=parsed.data
+        const result=await tool.execute(project,args)
+        return result ?? {deleted:true}
+      }))
     }
   }
 }

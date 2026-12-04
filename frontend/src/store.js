@@ -1,14 +1,15 @@
 import { defineStore } from 'pinia'
 import { ref } from 'vue'
 
-async function request(method, path, input) {
+async function request(method, path, input, actor) {
   const response = await fetch('/api' + path, {
     method,
     cache: 'no-store',
-    ...(input === undefined ? {} : {
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(input)
-    })
+    headers: {
+      ...(input === undefined ? {} : {'Content-Type':'application/json'}),
+      ...(method === 'GET' ? {} : {'X-MKanban-Source':'web', 'X-MKanban-Actor':encodeURIComponent(actor || 'Local user')})
+    },
+    ...(input === undefined ? {} : {body:JSON.stringify(input)})
   })
   if (response.status === 204) return null
   const result = await response.json()
@@ -28,6 +29,15 @@ export const useWorkspace = defineStore('workspace', () => {
   const templates = ref([])
   const diagnostics = ref([])
   const workspace = ref('')
+  const historyVersion = ref(0)
+  const actor = ref(localStorage.getItem('mkanban-actor') || '')
+  function setActor(value) {
+    actor.value = value.trim().slice(0,150)
+    localStorage.setItem('mkanban-actor',actor.value)
+  }
+  function history(query) {
+    return request('GET','/history?'+new URLSearchParams(query))
+  }
   const editor = ref(null)
   const message = ref('')
   const loadError = ref('')
@@ -70,7 +80,7 @@ export const useWorkspace = defineStore('workspace', () => {
   }
 
   async function mutate(method, path, input) {
-    const result = await request(method, path, input)
+    const result = await request(method, path, input, actor.value)
     await reload()
     return result
   }
@@ -80,11 +90,16 @@ export const useWorkspace = defineStore('workspace', () => {
     setTheme(theme.value)
     reload()
     stream = new EventSource('/api/events')
-    stream.onopen = () => { connected.value = true; reload() }
+    stream.onopen = () => { connected.value = true; historyVersion.value++; reload() }
     stream.onerror = () => { connected.value = false }
-    stream.onmessage = () => {
-      clearTimeout(debounce)
-      debounce = setTimeout(reload, 70)
+    stream.onmessage = event => {
+      const {types=[]} = JSON.parse(event.data)
+      if (types.includes('history.updated') || types.includes('workspace.ready')) historyVersion.value++
+      if (types.every(type => type === 'history.updated')) return
+      if (!debounce) debounce = setTimeout(() => {
+        debounce = null
+        reload()
+      }, 50)
     }
     // Expiration changes derived availability even when the files are idle.
     clock = setInterval(() => {
@@ -96,6 +111,7 @@ export const useWorkspace = defineStore('workspace', () => {
     stream?.close()
     stream = null
     clearTimeout(debounce)
+    debounce = null
     clearTimeout(dismissal)
     clearInterval(clock)
   }
@@ -104,5 +120,5 @@ export const useWorkspace = defineStore('workspace', () => {
   function newTask(status) { editor.value = { id: null, status: status || board.value?.columns[0]?.id } }
   function closeEditor() { editor.value = null }
   return { board, tasks, agents, templates, diagnostics, workspace, editor, message, loadError,
-    loaded, connected, theme, connect, disconnect, reload, mutate, notify, setTheme, openTask, newTask, closeEditor }
+    history, historyVersion, actor, setActor, loaded, connected, theme, connect, disconnect, reload, mutate, notify, setTheme, openTask, newTask, closeEditor }
 })

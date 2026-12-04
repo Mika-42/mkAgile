@@ -3,15 +3,31 @@ import { constants } from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
 import { randomUUID } from 'node:crypto'
+import { setTimeout as delay } from 'node:timers/promises'
+import { createHistory } from './history.js'
+import { operation } from './activity.js'
 import {
   error, parseMarkdown, revision, serializeMarkdown, validateAgents, validateBoard, validateId, validateTask
 } from './filesystem/metadata.js'
-import { agentInstructions, defaultBoard, defaultTemplates } from './filesystem/defaults.js'
+import { agentInstructions, defaultBoard, defaultTemplates, previousGuideRevisions } from './filesystem/defaults.js'
 
 export { error, validateAgents, validateBoard, validateId, validateTask }
 const MAX_BYTES = 8 * 1024 * 1024
+// JSON escaping can make an archived version larger than its canonical UTF-8 file.
+const byteLimit = parts => parts[0] === 'history' ? 64 * MAX_BYTES : MAX_BYTES
 const json = data => JSON.stringify(data, null, 2) + '\n'
 const ownershipFile = ['runtime', 'owner.json']
+
+// A hostname alone cannot distinguish PID namespaces or even separate machines.
+async function processScope() {
+  if (process.platform !== 'linux') return null
+  try {
+    const [boot,namespace]=await Promise.all([fs.readFile('/proc/sys/kernel/random/boot_id','utf8'),fs.stat('/proc/self/ns/pid')])
+    return boot.trim()+'/'+namespace.ino
+  } catch { return null }
+}
+const localScope=processScope()
+
 
 function describeIssue(issue) {
   if (issue instanceof SyntaxError) return 'Invalid JSON configuration.'
@@ -64,7 +80,7 @@ export async function openStorage(workspace, { initialize = false } = {}) {
     const handle = await fs.open(file, constants.O_RDONLY | (constants.O_NOFOLLOW || 0))
     try {
       const stat = await handle.stat()
-      if (!stat.isFile() || stat.size > MAX_BYTES) throw error(422, 'FILE_LIMIT', 'Expected a regular file up to 8 MiB.')
+      if (!stat.isFile() || stat.size > byteLimit(parts)) throw error(422, 'FILE_LIMIT', 'Workspace file exceeds the supported size.')
       const bytes = await handle.readFile()
       try {
         return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes)
@@ -77,7 +93,7 @@ export async function openStorage(workspace, { initialize = false } = {}) {
   // Use a hard link to publish a complete new file without clobbering an
   // existing file. An update uses an atomic rename on the same volume.
   async function replace(parts, content, { create = false, check } = {}) {
-    if (Buffer.byteLength(content) > MAX_BYTES) throw error(422, 'FILE_LIMIT', 'File exceeds 8 MiB.')
+    if (Buffer.byteLength(content) > byteLimit(parts)) throw error(422, 'FILE_LIMIT', 'Workspace file exceeds the supported size.')
     const file = await filePath(parts)
     const temporary = path.join(path.dirname(file), `.mkanban-${randomUUID()}.tmp`)
     const handle = await fs.open(temporary, 'wx', 0o600)
@@ -92,30 +108,99 @@ export async function openStorage(workspace, { initialize = false } = {}) {
     } finally { await fs.unlink(temporary).catch(issue => { if (issue.code !== 'ENOENT') throw issue }) }
   }
 
-  async function seed(parts, content) {
-    try { await replace(parts, content, { create: true }) }
-    catch (issue) { if (issue.code !== 'EEXIST') throw issue }
+  async function optional(parts) {
+    try { return await read(parts) }
+    catch (issue) { if (issue.code === 'ENOENT') return null; throw issue }
   }
 
-  async function init() {
+  const history = createHistory({
+    read, optional, requireOwner,
+    list: async folder => fs.readdir((await directory([folder])).target),
+    ensureDirectory: folder => directory([folder], true),
+    save: (parts, content, create) => replace(parts, content, { create, check:requireOwner }),
+    async publish(from,to) {
+      await requireOwner()
+      await fs.link(await filePath(from),await filePath(to))
+    },
+    async remove(parts) {
+      await requireOwner()
+      await fs.unlink(await filePath(parts))
+    }
+  })
+
+  async function persist(parts, content, {create = false, check} = {}) {
+    return history.change(parts, content, async verify => {
+      async function guard() {
+        await requireOwner()
+        if (check) await check()
+        await verify()
+      }
+      if (content !== null) return replace(parts, content, {create, check:guard})
+      await guard()
+      await fs.unlink(await filePath(parts))
+    })
+  }
+
+  async function seed(parts, content, audited = true) {
+    // Existing files need neither an overwrite nor a temporary link.
+    const dest = await filePath(parts)
+    try { await fs.access(dest); return } catch (issue) { if (issue.code !== 'ENOENT') throw issue }
+    try {
+      if (audited) await persist(parts, content, {create:true})
+      else await replace(parts, content, {create:true, check:requireOwner})
+    } catch (issue) { if (issue.code !== 'EEXIST') throw issue }
+  }
+
+  async function auditPaths() {
+    const paths = ['board.json','agents.json',...history.trackedFiles()]
+    for (const folder of ['tasks','templates']) {
+      let files
+      try { files=await fs.readdir((await directory([folder])).target) }
+      catch (issue) {
+        if (['ENOENT','UNSAFE_PATH','EACCES','EPERM'].includes(issue.code)) continue
+        throw issue
+      }
+      for (const name of files) {
+        if (!name.endsWith('.md')) continue
+        try { validateId(name.slice(0,-3)) } catch { continue }
+        paths.push(folder+'/'+name)
+      }
+    }
+    return paths
+  }
+
+  async function init(identity = {source:'system',actor:'MKanban'}) {
+    await requireOwner()
     await directory(['tasks'], true)
     await directory(['runtime'], true)
     const templates = await directory(['templates'], true)
-    await seed(['board.json'], json(defaultBoard(path.basename(root) || 'Project')))
-    await seed(['agents.json'], json({ agents: [] }))
-    await seed(['AGENTS.md'], agentInstructions)
-    await seed(['.gitignore'], 'runtime/\n*.tmp\n')
-    if (templates.created) {
-      for (const { id, metadata, body } of defaultTemplates()) {
-        await seed(['templates', id + '.md'], serializeMarkdown(metadata, body))
+    await history.start()
+    await history.observe(await auditPaths(), history.head === 0)
+    await history.run(operation(identity,'workspace.init'), async () => {
+      await seed(['board.json'], json(defaultBoard(path.basename(root) || 'Project')))
+      await seed(['agents.json'], json({ agents: [] }))
+      const guide = ['AGENTS.md']
+      const existing = await optional(guide)
+      if (existing === null) await seed(guide, agentInstructions, false)
+      else if (existing !== agentInstructions && previousGuideRevisions.has(revision(existing))) {
+        await replace(guide, agentInstructions, {check:async () => {
+          await requireOwner()
+          if (await optional(guide) !== existing) throw error(409,'REVISION_CONFLICT','Workspace instructions changed during upgrade.')
+        }})
       }
-    }
+      await seed(['.gitignore'], 'runtime/\n*.tmp\n', false)
+      if (templates.created) {
+        for (const { id, metadata, body } of defaultTemplates()) {
+          await seed(['templates', id + '.md'], serializeMarkdown(metadata, body))
+        }
+      }
+    }, false)
   }
 
   async function getOwner() {
     try {
       const record = JSON.parse(await read(ownershipFile))
-      if (record.workspace !== root || typeof record.owner !== 'string' || !Number.isSafeInteger(record.pid)
+      if (record.workspace !== root || typeof record.owner !== 'string' || !Number.isSafeInteger(record.pid) || record.pid<=0
         || typeof record.hostname !== 'string' || (record.port !== null && (!Number.isInteger(record.port) || record.port < 1 || record.port > 65535))) {
         throw error(503, 'INVALID_OWNERSHIP', 'Invalid workspace ownership record. Inspect .kanban/runtime/owner.json.')
       }
@@ -127,15 +212,44 @@ export async function openStorage(workspace, { initialize = false } = {}) {
     }
   }
 
-  async function acquire() {
+  async function clearDeadOwner(record) {
+    if (!record || record.hostname!==os.hostname() || !record.process_scope || record.process_scope!==await localScope) return false
+    try { process.kill(record.pid,0); return false }
+    catch (issue) { if (issue.code!=='ESRCH') return false }
+    // Only one contender may retire this specific dead owner's record. A late
+    // contender rechecks the UUID under the guard, so cannot unlink a successor.
+    const guard=['runtime','recover-'+revision(record.owner)+'.tmp']
+    try { await replace(guard,json({pid:process.pid}),{create:true}) }
+    catch (issue) { if (issue.code==='EEXIST') return false; throw issue }
+    try {
+      if ((await getOwner())?.owner!==record.owner) return false
+      await fs.unlink(await filePath(ownershipFile))
+      return true
+    } finally { await fs.unlink(await filePath(guard)) }
+  }
+
+  async function acquire(kind = 'server') {
     await directory(['runtime'], true)
-    const record = { workspace: root, owner: randomUUID(), pid: process.pid, hostname: os.hostname(), port: null }
-    try { await replace(ownershipFile, json(record), { create: true }) }
-    catch (issue) {
-      if (issue.code !== 'EEXIST') throw issue
-      throw error(409, 'WORKSPACE_OWNED', 'Workspace ownership already exists. Inspect .kanban/runtime/owner.json. After a crash, verify the recorded process on its host has stopped before manually removing the ownership file.')
+    const record = { workspace: root, owner: randomUUID(), pid: process.pid, hostname: os.hostname(), process_scope:await localScope, port: null, kind }
+    const until = Date.now() + 15000
+    while (true) {
+      try {
+        await replace(ownershipFile, json(record), { create: true })
+        ownership = record.owner
+        return
+      } catch (issue) {
+        if (issue.code !== 'EEXIST') throw issue
+      }
+      const current = await getOwner()
+      if ((!current || await clearDeadOwner(current)) && Date.now() < until) continue
+      // An offline MCP call holds ownership only for that call. A UI starting
+      // concurrently can take over as soon as the call has committed.
+      if (current?.kind === 'mcp' && kind !== 'mcp' && Date.now() < until) {
+        await delay(35)
+        continue
+      }
+      throw error(409, 'WORKSPACE_OWNED', 'The workspace already has an owner. Inspect .kanban/runtime/owner.json. After a crash, verify that the recorded process on its host has stopped before removing the ownership file.')
     }
-    ownership = record.owner
   }
 
   async function requireOwner() {
@@ -223,8 +337,7 @@ export async function openStorage(workspace, { initialize = false } = {}) {
     const parts = markdownPath('tasks', metadata.id)
     const source = serializeMarkdown(metadata, body)
     try {
-      await replace(parts, source, { create: expectedRevision === null, check: async () => {
-        await requireOwner()
+      await persist(parts, source, { create: expectedRevision === null, check: async () => {
         await checkRevision(parts, expectedRevision, true)
       } })
     } catch (issue) {
@@ -236,40 +349,40 @@ export async function openStorage(workspace, { initialize = false } = {}) {
 
   async function deleteTask(id, expectedRevision) {
     const parts = markdownPath('tasks', id)
-    await requireOwner()
-    await checkRevision(parts, expectedRevision, false)
-    await fs.unlink(await filePath(parts))
+    await persist(parts, null, {check:() => checkRevision(parts, expectedRevision, false)})
   }
 
   async function writeBoard(board) {
     validateBoard(board)
-    await replace(['board.json'], json(board), { check: requireOwner })
+    await persist(['board.json'], json(board))
     return board
   }
 
   async function writeAgents(agents) {
     validateAgents(agents)
-    await replace(['agents.json'], json({ agents }), { check: requireOwner })
+    await persist(['agents.json'], json({ agents }))
     return agents
   }
 
   async function writeTemplate(id, { metadata, body }) {
     const parts = markdownPath('templates', id)
-    await replace(parts, serializeMarkdown(metadata, body), { check: requireOwner })
+    await persist(parts, serializeMarkdown(metadata, body))
     return { id, metadata, body }
   }
 
   async function deleteTemplate(id) {
-    await requireOwner()
-    await fs.unlink(await filePath(markdownPath('templates', id)))
+    await persist(markdownPath('templates', id), null)
   }
   async function readRuntime() {
     const record = await getOwner()
     return record?.port ? record : null
   }
 
-  if (initialize) await init()
-  return { root, base, init, snapshot, readGuide: () => read(["AGENTS.md"]), acquire, publishRuntime, release, readRuntime, writeTask, deleteTask, writeBoard, writeAgents, writeTemplate, deleteTemplate }
+  if (initialize) {
+    await acquire('init')
+    try { await init() } finally { await release() }
+  }
+  return { root, base, init, snapshot, history, auditPaths, getOwner, clearDeadOwner, readGuide: () => read(["AGENTS.md"]), acquire, publishRuntime, release, readRuntime, writeTask, deleteTask, writeBoard, writeAgents, writeTemplate, deleteTemplate }
 }
 
 export async function readRuntime(workspace) {

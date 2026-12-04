@@ -28,12 +28,18 @@ export function defaultTemplates() {
   }))
 }
 
+// SHA-256 of the exact guides shipped in v1.0 and v1.1. Preserve locally edited guides.
+export const previousGuideRevisions = new Set([
+  '63b8efedbd57970401f611e5b245594fb40cbfa2e61ac4b13cea5c0405eee202',
+  '026dec0bc010ae77bb772e2b267054663c108506148f02c5364a074b7d8a540d'
+])
+
 export const agentInstructions = `# Working with MKanban
 
-Use this directory as the project's canonical coordination board. When working
-in a different Git worktree, pass the absolute canonical project directory
-with the global option \`--workspace\` on every command. Git stores history.
-The running server arbitrates reservations.
+Use this project's board for task coordination. Connect the host to the stdio
+command \`mkanban mcp\`. The first workspace call initializes the board.
+All MCP tools work when the browser is closed, including planning, writes
+and claims. Humans can run \`mkanban\` whenever they want a live view.
 
 ## Data and commands
 
@@ -46,36 +52,38 @@ Consult board.json for column meanings and agents.json for registered IDs.
 
 Use \`mkanban --help\` and \`mkanban task --help\` for command options. Add
 \`--json\` for machine-readable output. Check the exit code and stderr on error.
-The supervisor runs \`mkanban serve\` in the canonical workspace. Use its API or
-CLI for coordinated mutations, including assignment and dependency changes.
-Editing files directly bypasses concurrency checks.
+Use MCP tools for coordinated mutations and named history. The REST API and
+ordinary CLI task writes can also use an open UI server. Direct file edits
+are recorded at observation time with an unknown author.
 
 ## MCP clients
 
-Connect using the stdio command mkanban mcp --workspace PATH. Read
-mkanban://workspace/guide for these instructions and discover tool schemas
-with tools/list. Use claim_next, task_renew and task_submit for the same
-reservation lifecycle as the CLI. Keep the coordination server running.
+Read mkanban://workspace/guide and discover tool schemas with tools/list.
+Use workspace_status to check the selected folder. If the host shares its
+connection across projects, supply the session's project directory as
+project_dir on each tool call. Use a single canonical board across worktrees.
+Provide your stable name as as_actor. Use /plan-kanban to turn a brief into
+tasks with acceptance criteria and dependencies. Use plan_apply with stable
+plan and task keys for retries. Use history_list to inspect changes.
 
 ## Claim, implement and review
 
-1. Look up your registered ID with \`mkanban agent list --json\`.
-2. Run \`mkanban task list --available --agent AGENT --json\`.
+1. Look up your registered ID with agent_list.
+2. Call task_list with available=true and your agent ID.
    A compatible assignment and completed dependencies are prerequisites.
-3. Run \`mkanban task claim-next --agent AGENT --json\` or
-   \`mkanban task claim ID --agent AGENT --json\`. Save the returned ID,
+3. Use claim_next or task_claim with your agent ID. Save the returned ID,
    token and expiry. Start work only after a successful claim. Respect
    conflicting claims, WIP limits and the agent's maximum concurrency.
 4. Read the file, inspect the existing implementation, satisfy the acceptance
    criteria and run the specified tests. Record implementation notes and test
-   results when submitting the task. Use the task API with its latest revision
+   results when submitting the task. Use task_update with its latest revision
    for other edits. Reconcile revision conflicts before retrying.
-5. Renew before expiry using \`mkanban task renew ID --agent AGENT --token TOKEN\`.
+5. Renew before expiry using task_renew with your agent ID and token.
    Never modify another session's claim. After expiry, contact the supervisor
    for explicit recovery. Use the new token only after a new successful claim.
-6. If blocked, use \`mkanban task block ID --token TOKEN --reason "..."\`.
-   To relinquish unstarted work use \`mkanban task release ID --token TOKEN\`.
-7. Submit implemented and tested work with \`mkanban task submit ID --token TOKEN\`.
+6. If blocked, use task_block with your token and the reason.
+   To relinquish unstarted work use task_release with your token.
+7. Submit implemented and tested work with task_submit and your token.
    Submission releases the claim. The supervisor reviews the result and approves
    or rejects with a reason. Approve your own work only with explicit supervisor
    authorization. Select another available task after submission.

@@ -1,12 +1,15 @@
 import path from 'node:path'
 import chokidar from 'chokidar'
+import {validateId} from './filesystem/metadata.js'
 
 /** Each event invalidates the client snapshot. No replay buffer is needed because
  * the initial event also invalidates state after a transport reconnect. */
-export async function watchWorkspace(root) {
+export async function watchWorkspace(root, observe) {
   const directory = path.join(root, '.kanban')
   const clients = new Set()
   const changed = new Set()
+  const files = new Set()
+  let scan = false
   let timer
   let closed = false
   function relevant(file) {
@@ -24,19 +27,31 @@ export async function watchWorkspace(root) {
     // unbounded updates while its network connection is suspended.
     if (!response.write('data: ' + JSON.stringify(data) + '\n\n')) response.end()
   }
+  async function flush() {
+    timer = null
+    const types = [...changed], paths = [...files], fullScan = scan
+    changed.clear()
+    files.clear()
+    scan = false
+    if (paths.length || fullScan) {
+      try { await observe?.(fullScan ? undefined : paths) }
+      catch { types.push('workspace.error') }
+    }
+    for (const response of clients) send(response, {types})
+  }
   function invalidate(type) {
     if (closed) return
     changed.add(type)
-    if (timer) return
-    timer = setTimeout(() => {
-      const types = [...changed]
-      changed.clear()
-      timer = null
-      for (const response of clients) send(response, {types})
-    }, 60)
+    if (!timer) timer = setTimeout(flush, 45)
   }
   watcher.on('all', (event, file) => {
-    const section = path.relative(directory, file).split(path.sep)[0]
+    const parts = path.relative(directory, file).split(path.sep)
+    const section = parts[0]
+    if (parts.length===2) {
+      try { validateId(parts[1].slice(0,-3)); files.add(parts.join('/')) }
+      catch { /* Invalid filenames still trigger diagnostic refreshes. */ }
+    } else if (['board.json','agents.json'].includes(section)) files.add(section)
+    else scan=true
     if (section === 'tasks') {
       invalidate(event === 'unlink' ? 'task.deleted' : event === 'add' ? 'task.created' : 'task.updated')
     } else {
@@ -63,6 +78,7 @@ export async function watchWorkspace(root) {
   }, 20000)
   heartbeat.unref()
   return {
+    invalidate,
     connect(_req, res) {
       res.set({
         'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache, no-transform',
@@ -79,6 +95,7 @@ export async function watchWorkspace(root) {
       clearTimeout(timer)
       for (const response of clients) response.end()
       await watcher.close()
+      if (files.size || scan) await flush()
     }
   }
 }

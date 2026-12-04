@@ -4,6 +4,7 @@ import { AlertTriangle, Check, Code2, Columns2, Eye, FileText, LockKeyhole, Tras
 import { useWorkspace } from '../store.js'
 import { displayName, priorities, types } from '../lib/taskView.js'
 import { renderMarkdown, toggleCriterion } from '../lib/markdown.js'
+import ActivityFeed from './ActivityFeed.vue'
 import './tasks.css'
 
 const store = useWorkspace()
@@ -16,6 +17,7 @@ const revision = ref(null)
 const mode = ref('Source')
 const templateId = ref('')
 const saving = ref(false)
+const historyOpen = ref(false)
 const conflict = ref(false)
 const errorText = ref('')
 const confirmAction = ref('')
@@ -172,6 +174,10 @@ function confirm(action) {
             <div v-if="mode !== 'Source'" class="md-preview" aria-label="Rendered Markdown" @change="checkCriterion"><div v-if="html" v-html="html"></div><p v-else class="preview-placeholder">No Markdown content.</p></div>
           </div>
         </section>
+        <details v-if="id" class="editor-dependencies" @toggle="historyOpen = $event.target.open">
+          <summary>Task history</summary>
+          <ActivityFeed v-if="historyOpen" :entity-id="id" entity-type="task"/>
+        </details>
         <section v-if="id && (task?.claim || task?.blocked_reason || kind === 'review' || kind === 'blocked')" class="editor-workflow">
           <h3>Workflow</h3><p v-if="task?.claim"><LockKeyhole :size="14"/> {{ task.expired ? 'Expired claim' : 'Claimed' }} · {{ task.claim.agent_id }} · {{ task.claim.expires_at }}</p><p v-if="task?.blocked_reason">{{ task.blocked_reason }}</p>
           <div class="editor-actions"><button v-if="task?.expired" type="button" class="kb-button" :disabled="dirty || conflict" @click="confirm('recover')">Recover expired claim</button>

@@ -38,7 +38,9 @@ async function save() {
     </section>
     <ColumnSettings :focus-id="route.query.column"/><TemplateSettings/>
     <section class="panel"><header class="panel-head"><h2>Preferences</h2></header>
-      <div class="panel-body split-line"><label>Theme <select :value="store.theme" @change="store.setTheme($event.target.value)"><option value="light">Light</option><option value="dark">Dark</option></select></label><RouterLink to="/agents">Manage agents</RouterLink></div>
+      <div class="panel-body fields"><label class="field">Your name in activity history
+        <input :value="store.actor" maxlength="150" placeholder="Local user" @change="store.setActor($event.target.value)">
+      </label><label class="field">Theme <select :value="store.theme" @change="store.setTheme($event.target.value)"><option value="light">Light</option><option value="dark">Dark</option></select></label><RouterLink to="/agents">Manage agents</RouterLink></div>
     </section>
     <section class="panel"><header class="panel-head"><h2>Workspace diagnostics</h2></header>
       <div class="panel-body"><p v-if="!store.diagnostics.length">No issues found.</p><ul v-else><li v-for="entry in store.diagnostics" :key="entry.file+entry.message"><code>{{entry.file}}</code> · {{entry.message}}</li></ul></div>

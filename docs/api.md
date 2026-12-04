@@ -24,10 +24,12 @@ Use the local server's /api prefix and application/json request bodies. A single
 | GET, POST | /templates | List or create using id, metadata and body |
 | GET, PATCH, DELETE | /templates/:id | Read, edit or remove a template |
 | GET | /events | SSE stream of snapshot invalidations |
+| GET | /history | Cursor-paginated changes. Query type, entity_id, actor, source, before, limit and calls |
+| POST | /mcp/:tool | Dispatch the adapter's named workspace tool with its JSON arguments and return its result |
 
 For example, POST /api/tasks with `{"title":"Review release notes","status":"todo"}`. To update, GET the task, then PATCH with `{"revision":"<hash you read>","priority":"high"}`. Metadata-only changes preserve the body. GET /tasks accepts status and agent query parameters. GET /state includes each task's availability, claim expiration flag, warnings, criteria counts and progress. General reads redact claim tokens.
 
-An SSE message has a types array. Fetch current state on notification and reconnection. A malformed task can be diagnosed through /workspace/diagnostics. Use HTTP status and error.code for control flow:
+An SSE message has a types array. Fetch current state on a workspace notification and on reconnection. A history.updated notification invalidates the activity feed. A history-only event can represent a read or a failed attempt. Coordinated HTTP mutations can declare X-MKanban-Actor (URL encoded), X-MKanban-Source and X-MKanban-Session for local attribution. A malformed task can be diagnosed through /workspace/diagnostics. Use HTTP status and error.code for control flow.
 
 ```json
 {"error":{"code":"REVISION_CONFLICT","message":"The task has changed. Read it again before updating.","details":{}}}

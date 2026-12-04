@@ -1,7 +1,7 @@
 <script setup>
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
-import { PanelsTopLeft, Columns3, ChartNoAxesGantt, ListChecks, UsersRound, Settings2, LayoutDashboard, ChevronRight, FolderClosed, Menu, X, TriangleAlert } from 'lucide-vue-next'
+import { PanelsTopLeft, Columns3, ChartNoAxesGantt, ListChecks, UsersRound, Settings2, LayoutDashboard, ChevronRight, FolderClosed, Menu, X, History, TriangleAlert } from 'lucide-vue-next'
 import { useWorkspace } from './store.js'
 import TaskEditor from './components/TaskEditor.vue'
 
@@ -11,7 +11,7 @@ const mobileNav = ref(false)
 const project = computed(() => store.board?.name || 'Workspace')
 const links = [
   ['Overview', LayoutDashboard], ['Kanban', Columns3], ['Gantt', ChartNoAxesGantt],
-  ['Tasks', ListChecks], ['Agents', UsersRound], ['Settings', Settings2]
+  ['Tasks', ListChecks], ['Agents', UsersRound], ['History', History], ['Settings', Settings2]
 ]
 onMounted(store.connect)
 onUnmounted(store.disconnect)
@@ -35,7 +35,7 @@ watch(() => route.path, () => { mobileNav.value = false })
       <header class="crumbs"><button class="mobile-toggle" aria-label="Toggle navigation" @click="mobileNav=!mobileNav"><Menu :size="19"/></button><FolderClosed :size="15"/><span>{{ project }}</span><ChevronRight :size="13"/><strong>{{ route.name }}</strong></header>
       <div v-if="store.loadError" class="status-banner" role="alert">{{ store.loadError }} <button @click="store.reload">Retry</button></div>
       <div v-if="store.diagnostics.length && route.name !== 'Settings'" class="status-banner"><TriangleAlert :size="16"/><RouterLink to="/settings">{{ store.diagnostics.length }} workspace issue(s) · View diagnostics</RouterLink></div>
-      <RouterView v-if="store.board"/>
+      <RouterView v-if="store.board || (store.loaded && route.name === 'History')"/>
       <section v-else-if="store.loaded" class="unavailable"><h1>Workspace needs attention</h1><p v-for="entry in store.diagnostics" :key="entry.file">{{ entry.file }} — {{ entry.message }}</p></section>
       <section v-else class="unavailable" aria-live="polite">Loading workspace…</section>
     </main>

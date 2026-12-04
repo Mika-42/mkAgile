@@ -1,11 +1,26 @@
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { fileURLToPath } from 'node:url'
+import { join } from 'node:path'
+import { readFile, writeFile } from 'node:fs/promises'
 import { expect, test } from 'vitest'
 import { testWorkspace } from './workspace.js'
 
 const execute = promisify(execFile)
 const command = fileURLToPath(new URL('../../bin/mkanban.js', import.meta.url))
+
+test('one shared DeepSeek skill installation is usable across projects and preserves local edits', async context => {
+  const {workspace} = await testWorkspace(context)
+  const options = {cwd:workspace, env:{...process.env, DSH_HOME:join(workspace,'harness-home')}}
+  const install = () => execute(process.execPath,[command,'skill','install','--json'],options)
+  const {path} = JSON.parse((await install()).stdout)
+  expect(path).toBe(join(options.env.DSH_HOME,'skills','plan-kanban','SKILL.md'))
+  expect(await readFile(path,'utf8')).toContain('mcp__mkanban__plan_apply')
+  expect((await install()).stdout).toContain('plan-kanban')
+  await writeFile(path,'My customized planning skill')
+  await expect(install()).rejects.toMatchObject({stderr:expect.stringContaining('SKILL_EXISTS')})
+  expect(await readFile(path,'utf8')).toBe('My customized planning skill')
+})
 
 test('the CLI discovers its workspace, coordinates over HTTP and supports JSON and offline reads', async context => {
   const { workspace, start, stop } = await testWorkspace(context)

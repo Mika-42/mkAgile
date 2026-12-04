@@ -5,7 +5,7 @@ import App from './App.vue'
 import './base.css'
 
 const views = import.meta.glob('./views/*.vue')
-const pages = ['Overview', 'Kanban', 'Gantt', 'Tasks', 'Agents', 'Settings']
+const pages = ['Overview', 'Kanban', 'Gantt', 'Tasks', 'Agents', 'History', 'Settings']
 const router = createRouter({
   history: createWebHashHistory(),
   routes: [

@@ -36,6 +36,9 @@ test('a watcher notification after an external edit leads to a fresh revision an
     const changed = await task(current.id)
     expect(changed.body).toContain('External change.')
     expect(changed.revision).not.toBe(current.revision)
+    const {body:history} = await api.get('/api/history').query({type:'task',entity_id:current.id}).expect(200)
+    expect(history.entries.map(entry=>entry.source)).toEqual(['external','api'])
+    expect(history.entries[0].changes[0].fields).toContainEqual({field:'body',before:current.body,after:changed.body})
     await api.patch('/api/tasks/' + current.id).send({ title: 'Outdated edit', revision: current.revision }).expect(409)
   } finally {
     clearTimeout(timeout)
