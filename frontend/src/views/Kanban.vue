@@ -1,7 +1,7 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import Sortable from 'sortablejs'
-import { Columns3, GripVertical, Plus, Settings2, Ellipsis, Layers3 } from 'lucide-vue-next'
+import { Columns3, GripVertical, Plus, Settings2, Ellipsis, Layers3, X } from 'lucide-vue-next'
 import { useWorkspace } from '../store.js'
 import { useTaskFilters } from '../lib/taskView.js'
 import TaskFilters from '../components/TaskFilters.vue'
@@ -12,6 +12,12 @@ const store = useWorkspace()
 const { filters, selected, filtered, clear } = useTaskFilters(store)
 const lanes = ref(null)
 const menu = ref(null)
+const columnName = ref(null)
+const columnInput = ref(null)
+const addColumnButton = ref(null)
+const savingColumn = ref(false)
+const columnError = ref('')
+let columnOpener
 const instances = []
 const columns = computed(() => store.board?.columns || [])
 const grouped = computed(() => new Map(columns.value.map(col => [col.id, filtered.value.filter(task => task.status === col.id)])))
@@ -19,6 +25,45 @@ const totals = computed(() => new Map(columns.value.map(col => {
   const tasks = store.tasks.filter(task => task.status === col.id)
   return [col.id, { count: tasks.length, points: tasks.reduce((sum, task) => sum + (task.story_points || 0), 0) }]
 })))
+
+async function openColumnForm(event) {
+  menu.value = null
+  columnOpener = event.currentTarget
+  if (columnName.value === null) columnName.value = ''
+  await nextTick()
+  columnInput.value?.form.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+  columnInput.value?.focus({ preventScroll: true })
+}
+
+async function cancelColumn() {
+  if (savingColumn.value) return
+  columnName.value = null
+  columnError.value = ''
+  await nextTick()
+  const trigger = columnOpener?.isConnected ? columnOpener : addColumnButton.value
+  trigger?.focus()
+}
+
+async function createColumn() {
+  const name = columnName.value?.trim()
+  if (!name || savingColumn.value) return
+  columnInput.value.focus({ preventScroll: true })
+  savingColumn.value = true
+  columnError.value = ''
+  try {
+    await store.mutate('POST', '/board/columns', { name })
+    columnName.value = ''
+    store.notify('Added column “' + name + '”')
+    await nextTick()
+    if (document.activeElement === columnInput.value) {
+      columnInput.value?.form.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+    }
+  } catch (error) {
+    columnError.value = error.message
+  } finally {
+    savingColumn.value = false
+  }
+}
 
 function attach(node, options, persist) {
   let anchor
@@ -70,7 +115,9 @@ onBeforeUnmount(() => { mounted = false; cleanup() })
       <button class="kb-primary" @click="store.newTask(columns[0]?.id)"><Plus :size="16"/> New task</button>
     </header>
     <TaskFilters :filters="filters" :selected="selected" @clear="clear">
-      <span class="kb-view-label"><Columns3 :size="15"/> Board view</span>
+      <button type="button" class="kb-button" aria-controls="kb-column-creator" :aria-expanded="columnName !== null" @click="openColumnForm">
+        <Columns3 :size="15"/> New column
+      </button>
     </TaskFilters>
     <div v-if="filtered.length === 0 && store.tasks.length > 0 && (filters.search || selected)" class="kb-no-results">No tasks match these filters. <button class="kb-text-action" @click="clear">Clear filters</button></div>
     <div ref="lanes" class="kb-lanes">
@@ -89,6 +136,22 @@ onBeforeUnmount(() => { mounted = false; cleanup() })
           <button class="lane-add" :aria-label="'Add task to ' + col.name" @click="store.newTask(col.id)"><Plus :size="14"/> Add task</button>
         </div>
       </section>
+      <div id="kb-column-creator" class="kb-column-creator">
+        <button v-if="columnName === null" ref="addColumnButton" type="button" class="kb-add-column" @click="openColumnForm">
+          <Plus :size="16"/> Add column
+        </button>
+        <form v-else class="kb-column-form" aria-label="New column" :aria-busy="savingColumn"
+          @submit.prevent="createColumn" @keydown.esc.stop.prevent="cancelColumn">
+          <input ref="columnInput" v-model="columnName" aria-label="Column name" placeholder="Column name"
+            autocomplete="off" required :readonly="savingColumn" @input="columnError = ''">
+          <div class="kb-column-actions">
+            <button type="submit" class="kb-primary" :disabled="savingColumn || !columnName.trim()">Add column</button>
+            <button type="button" class="kb-icon" aria-label="Cancel adding a column" title="Cancel"
+              :disabled="savingColumn" @click="cancelColumn"><X :size="17"/></button>
+          </div>
+          <p v-if="columnError" class="kb-column-error" role="alert">{{ columnError }}</p>
+        </form>
+      </div>
     </div>
   </section>
 </template>

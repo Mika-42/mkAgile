@@ -41,6 +41,8 @@ To distribute a local npm archive, run `npm pack` in the source checkout. Instal
 3. Run `mkanban task claim-next --agent WORKER --json` in the same workspace. Save the returned task ID and token. Use `mkanban task show ID --json` to retrieve the body, metadata and revision.
 4. After implementing and testing the task, run `mkanban task submit ID --token TOKEN --test-results "Results of your tests"`. The supervisor can approve the task from its detail panel. This unlocks tasks waiting for its completion.
 
+On the board, choose **Add column** after the last column, enter a name and press Enter. You can type the next column name immediately. **New column** in the toolbar opens the same field on a wide board.
+
 Use **Gantt** to view tasks with both dates. Drag a bar or its edge to change dates, or open the task to type precise values. Schedule warnings identify prerequisite dates that overlap. **Overview** reports counts, completion, points and agent workloads from the current files. **Settings** manages column order, WIP limits, lease duration, templates and appearance.
 
 ## Workspace and coordination

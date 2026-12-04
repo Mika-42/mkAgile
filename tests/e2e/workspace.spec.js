@@ -28,6 +28,69 @@ const test = base.extend({
   }
 })
 
+test('create consecutive columns on the board, reorder them and add a task to the new column', async ({page, project}) => {
+  const add = page.getByRole('button', {name:'Add column', exact:true})
+  const name = page.getByRole('textbox', {name:'Column name'})
+  await add.click()
+  await expect(name).toBeFocused()
+  await name.fill('  À valider  ')
+  await name.press('Enter')
+  await expect(name).toHaveValue('')
+  await expect(name).toBeFocused()
+  await name.fill('Archived')
+  await add.click()
+  await expect(name).toHaveValue('')
+  await page.getByRole('button', {name:'Cancel adding a column'}).click()
+  await expect(add).toBeFocused()
+
+  const review = page.getByRole('region', {name:'À valider', exact:true})
+  const archived = page.getByRole('region', {name:'Archived', exact:true})
+  const lastNames = async () => (await project.state()).board.columns.slice(-2).map(column => column.name)
+  expect(await lastNames()).toEqual(['À valider', 'Archived'])
+  await review.locator('.drag-handle').dragTo(archived.locator('.kb-lane-head'), {targetPosition:{x:165, y:14}})
+  await expect.poll(lastNames).toEqual(['Archived', 'À valider'])
+  await review.getByRole('button', {name:'Add task to À valider'}).click()
+  await page.getByLabel('Title', {exact:true}).fill('Check release notes')
+  await page.getByRole('button', {name:'Create task', exact:true}).click()
+  await expect(review.locator('.kb-card')).toContainText('Check release notes')
+  await project.restart()
+  await expect(review.locator('.kb-card')).toContainText('Check release notes')
+  const id = await review.getAttribute('data-status')
+  const history = await page.request.get(new URL('/api/history', page.url()).href, {
+    params:{type:'column', entity_id:id, source:'web'}
+  })
+  expect((await history.json()).entries).toContainEqual(expect.objectContaining({operation:'columns.create'}))
+})
+
+test('the mobile shortcut focuses the column field and preserves the name after a failed save', async ({page, project}) => {
+  await page.setViewportSize({width:390, height:844})
+  const shortcut = page.getByRole('button', {name:'New column', exact:true})
+  const name = page.getByRole('textbox', {name:'Column name'})
+  const add = page.getByRole('button', {name:'Add column', exact:true})
+  await expect(shortcut).toBeInViewport()
+  await shortcut.click()
+  await expect(name).toBeFocused()
+  await expect(name).toBeInViewport({ratio:1})
+  await name.fill('   ')
+  await expect(add).toBeDisabled()
+  await name.press('Escape')
+  await expect(shortcut).toBeFocused()
+
+  await shortcut.click()
+  await name.fill('Expédition')
+  await page.route('**/api/board/columns', route => route.fulfill({
+    status:503, json:{error:{message:'Workspace temporarily unavailable.'}}
+  }), {times:1})
+  await add.click()
+  await expect(page.getByRole('alert')).toHaveText('Workspace temporarily unavailable.')
+  await expect(name).toHaveValue('Expédition')
+  await name.press('Enter')
+  await expect(name).toHaveValue('')
+  await name.press('Escape')
+  await expect(shortcut).toBeFocused()
+  expect((await project.state()).board.columns.filter(column => column.name === 'Expédition')).toHaveLength(1)
+})
+
 test('create, preview, move and reopen a Markdown task after restart',async ({page,project}) => {
   await page.getByRole('button',{name:'New task',exact:true}).click()
   await page.getByLabel('Title',{exact:true}).fill('Publish the manual')

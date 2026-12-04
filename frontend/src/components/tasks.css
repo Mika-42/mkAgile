@@ -27,6 +27,13 @@
 .filter-checks input, .dependency-picker input, .md-preview input { accent-color: var(--accent); }
 .kb-lanes { display: flex; overflow-x: auto; align-items: stretch; gap: 12px; padding-bottom: 12px; min-height: min(65vh,580px); }
 .kb-lane { display: flex; flex-direction: column; flex: 1 0 clamp(215px, 16vw, 285px); min-width: 0; background: color-mix(in srgb,var(--surface) 65%,var(--canvas)); border: 1px solid var(--line); border-top: 3px solid var(--lane-color); border-radius: 7px; }
+.kb-column-creator { flex: 0 0 clamp(215px, 16vw, 285px); align-self: flex-start; }
+.kb-add-column { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 43px; padding: 10px 13px; border: 1px dashed var(--line); border-radius: 7px; background: var(--nav); color: var(--muted); font-weight: 550; }
+.kb-add-column:hover:enabled { color: var(--accent); background: var(--soft); border-color: var(--accent); }
+.kb-column-form { display: grid; gap: 10px; padding: 10px; border: 1px solid var(--line); border-radius: 7px; background: var(--surface); }
+.kb-column-form input { width: 100%; min-width: 0; }
+.kb-column-actions { display: flex; align-items: center; gap: 5px; }
+.kb-column-error { margin: 0; font-size: 13px; }
 .kb-lane-head { position: relative; display: flex; align-items: center; gap: 7px; padding: 12px 10px 0 8px; }
 .kb-lane-head h2 { margin: 0; font-size: 14px; font-weight: 650; color: var(--ink); line-height: 1.4; overflow-wrap: anywhere; }
 .lane-dot, .task-state i { width: 7px; height: 7px; border-radius: 50%; background: var(--lane-color); flex: none; }
