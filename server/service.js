@@ -3,6 +3,8 @@ import { applyPlan } from './plan.js'
 import { workspaceTools } from './mcp-tools.js'
 import { attribution, entityTarget, operation } from './activity.js'
 import { compareAvailable, comparePosition, dependencyGraph, describeState, publicTask } from './graph.js'
+import { validateRecord } from './filesystem/metadata.js'
+import { recordIdPattern } from '../shared/records.js'
 
 function fail(status, code, message, details) {
   throw Object.assign(new Error(message), { status, code, details })
@@ -25,9 +27,9 @@ const editable = ['title', 'type', 'priority', 'status', 'assignee', 'story_poin
 const managed = ['id', 'claim', 'position', 'created_at', 'updated_at', 'revision', 'available', 'blocked',
   'expired', 'criteria', 'progress', 'warnings', 'dependents']
 
-function requireRevision(task, revision) {
-  if (typeof revision !== 'string' || !revision) fail(400, 'REVISION_REQUIRED', 'Supply the current task revision.')
-  if (task.revision !== revision) fail(409, 'REVISION_CONFLICT', 'The task has changed. Read it again before updating.')
+function requireRevision(document, revision, kind = 'task') {
+  if (typeof revision !== 'string' || !revision) fail(400, 'REVISION_REQUIRED', 'Supply the current ' + kind + ' revision.')
+  if (document.revision !== revision) fail(409, 'REVISION_CONFLICT', 'The ' + kind + ' has changed. Read it again before updating.')
 }
 
 function columnHasRoom(raw, column, taskId) {
@@ -368,6 +370,54 @@ async function mutateTemplate(storage, raw, action, id, input) {
   return template
 }
 
+function nextRecordId(storage, records) {
+  // The journal retains paths after deletion. Both sources are read under the writer's lock.
+  const ids = records.map(adr => adr.id)
+  for (const file of storage.history.trackedFiles()) {
+    if (file.startsWith('records/')) ids.push(file.slice('records/'.length, -3))
+  }
+  let highest = 0n
+  for (const id of ids) {
+    if (!recordIdPattern.test(id)) continue
+    const number = BigInt(id.slice(4))
+    if (number > highest) highest = number
+  }
+  return 'ADR-' + String(highest + 1n).padStart(4, '0')
+}
+
+async function mutateRecord(storage, records, action, id, input) {
+  const original = action === 'create' ? null : entity(records, id, 'Decision')
+  if (original) requireRevision(original, input.revision, 'decision')
+  if (action === 'delete') {
+    allowFields(input, ['revision'])
+    const dependent = records.find(adr => adr.dependencies.includes(id))
+    if (dependent) fail(409, 'REFERENCED_RECORD', 'Remove the dependency from ' + dependent.id + ' before deleting this decision.')
+    return storage.deleteRecord(id, input.revision)
+  }
+  const editable = ['title', 'status', 'rationale', 'body', 'dependencies']
+  allowFields(input, original ? [...editable, 'revision'] : editable)
+  const now = new Date().toISOString()
+  const adr = {
+    ...(original ?? {id:nextRecordId(storage, records), status:'pending', dependencies:[], body:'', created_at:now}),
+    ...input, updated_at:now
+  }
+  adr.title = nonempty(adr.title, 'decision title')
+  if (!original || adr.status !== original.status) {
+    if (typeof input.rationale !== 'string' || !input.rationale.trim())
+      fail(422, 'RATIONALE_REQUIRED', 'Explain why the decision has this status.')
+  }
+  adr.rationale = nonempty(adr.rationale, 'status rationale')
+  validateRecord(adr)
+  if (typeof adr.body !== 'string') fail(422, 'INVALID_BODY', 'Provide the decision notes as Markdown text.')
+  const graph = dependencyGraph([...records.filter(item => item.id !== adr.id), adr])
+  for (const prerequisite of adr.dependencies) {
+    if (!graph.byId.has(prerequisite)) fail(422, 'MISSING_DEPENDENCY', 'Unknown decision ' + prerequisite + '.')
+  }
+  if (graph.cycles.has(adr.id)) fail(422, 'DEPENDENCY_CYCLE', 'Decisions cannot depend on themselves or form a cycle.')
+  const saved = await storage.writeRecord(adr, original?.revision ?? null)
+  return {...saved, dependents:graph.dependents.get(saved.id)}
+}
+
 export function createService(storage, {online = false, onActivity = () => {}} = {}) {
   // One queue per workspace owner. Each operation reads files *after* the preceding
   // mutation settles. A rejected operation must never poison subsequent requests.
@@ -375,10 +425,15 @@ export function createService(storage, {online = false, onActivity = () => {}} =
   async function run(resource, action, id, input) {
     if (!input || typeof input !== 'object' || Array.isArray(input)) fail(400, 'INVALID_INPUT', 'Expected a JSON object.')
     const raw = await storage.snapshot()
-    if (!raw.board || raw.diagnostics.some(d => !d.file?.startsWith('templates/'))) {
+    const invalid = raw.diagnostics.some(({file}) => {
+      const recordFile = file === 'records' || file?.startsWith('records/')
+      return resource === 'records' ? recordFile : !recordFile && !file?.startsWith('templates/')
+    })
+    if (!raw.board || invalid) {
       fail(503, 'WORKSPACE_INVALID', 'Repair invalid workspace files before changing coordinated data.', { diagnostics: raw.diagnostics })
     }
     switch (resource) {
+      case 'records': return mutateRecord(storage, raw.records, action, id, input)
       case 'plans':
         if (action === 'apply') return applyPlan(storage, raw, input, createTask)
         break

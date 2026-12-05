@@ -63,6 +63,8 @@ Inspect tools/list for the exact required fields, types and allowed values. Tool
 | board_list, board_resolve, board_create | Search the local catalog, resolve an exact name or ID, or create a named centrally stored board. Creation is available on global connections. |
 | workspace_status, board_update | Inspect configuration, counts, connectivity and diagnostics. Change project name, description, lease duration or ordered column IDs. |
 | plan_apply | Create a persisted plan of up to 200 tasks per call, with stable keys and prerequisites. Retry or extend a plan using the same plan_id. |
+| record_list, record_get | Search decision titles, rationale and notes or filter by status. Read an ADR including Markdown, revision, prerequisites and dependents. |
+| record_create, record_update, record_delete | Write a decision, explain its status, link ADRs or delete an unreferenced record. Use the last-read revision for edits and deletion. |
 | history_list | Query changes or include read-only tool calls and failed attempts using calls=true. Filter by entity, source, actor and cursor. |
 | column_create, column_update, column_delete | Manage columns, colors, kinds, WIP and claimability. Supply move_to for a deliberate migration before deletion. |
 | task_list, task_get | Search and filter work. List supports offset/limit and agent-aware availability. Get returns the Markdown body and revision. |
@@ -104,5 +106,7 @@ The result maps each key to a real task ID and reports created and existing coun
 ## Resources and prompts
 
 Read `mkanban://boards` for catalog discovery. With a pinned workspace or a single declared local board root, `mkanban://workspace/` exposes board, agents, templates, dependencies, diagnostics (JSON) and guide (the workspace AGENTS.md). Resource templates tasks/{id}, agents/{id} and templates/{id} return individual JSON records. On a shared global connection, tools such as `task_get` accept an explicit board_id. Task details include the body, revision, derived flags and redacted claim.
+
+The selected workspace also exposes `mkanban://workspace/records` and `mkanban://workspace/records/{id}`. Use `history_list` with `type: "record"` and the ADR’s `entity_id` for its earlier versions. [Decision journal examples](records.md)
 
 Hosts that support MCP prompts can invoke `plan_project` with a `brief`, or `work_on_task` with a registered `agent` ID. The host executes the workflow returned by the prompt. `mkanban skill` prints the bundled planning instructions for other skill loaders. Use `as_actor` for a stable worker name across tool calls. See [history and attribution](history.md).

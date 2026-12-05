@@ -4,6 +4,8 @@ Open **History** to follow changes as they happen. Expand an entry to see its ti
 
 The journal covers task creation, Markdown and metadata edits, moves and reorders, scheduling, assignments, reservations, review and deletion. It also covers board properties, the ordered column list, individual columns, agents and templates. Every file changed by one operation shares its operation ID. A column migration can therefore leave entries for the column and every moved task.
 
+In **Records**, each ADR’s **Decision history** shows the author, time and field changes, including previous and current statuses, rationales, dependencies and Markdown. Find deleted decisions in **History** with entity `record` and the ADR ID. The same filters work through MCP, REST and the CLI.
+
 ## Attribution
 
 | Source | Recorded identity |

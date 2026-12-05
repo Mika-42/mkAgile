@@ -27,6 +27,7 @@ export const useWorkspace = defineStore('workspace', () => {
   const tasks = ref([])
   const agents = ref([])
   const templates = ref([])
+  const records = ref([])
   const diagnostics = ref([])
   const workspace = ref('')
   const historyVersion = ref(0)
@@ -71,6 +72,7 @@ export const useWorkspace = defineStore('workspace', () => {
       tasks.value = state.tasks
       agents.value = state.agents
       templates.value = state.templates
+      records.value = state.records ?? []
       diagnostics.value = state.diagnostics
       workspace.value = state.workspace
       loaded.value = true
@@ -120,6 +122,6 @@ export const useWorkspace = defineStore('workspace', () => {
   function openTask(task) { editor.value = { id: task.id, status: task.status } }
   function newTask(status) { editor.value = { id: null, status: status || board.value?.columns[0]?.id } }
   function closeEditor() { editor.value = null }
-  return { board, tasks, agents, templates, diagnostics, workspace, editor, message, loadError,
+  return { board, tasks, agents, templates, records, diagnostics, workspace, editor, message, loadError,
     history, historyVersion, connectionInfo, actor, setActor, loaded, connected, theme, connect, disconnect, reload, mutate, notify, setTheme, openTask, newTask, closeEditor }
 })

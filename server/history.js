@@ -20,9 +20,9 @@ const system = { source: 'system', actor: 'MKanban' }
 function fileKey(file) {
   if (file === 'board.json') return 'board'
   if (file === 'agents.json') return 'agents'
-  const match = /^(tasks|templates)\/([^/]+)\.md$/.exec(file)
+  const match = /^(tasks|templates|records)\/([^/]+)\.md$/.exec(file)
   if (!match) throw error(422, 'HISTORY_INVALID', 'Invalid history file reference.')
-  return (match[1] === 'tasks' ? 'task.' : 'template.') + validateId(match[2])
+  return match[1].slice(0, -1) + '.' + validateId(match[2])
 }
 
 function clean(value) {
@@ -58,7 +58,7 @@ function version(file, source) {
       const { metadata, body } = parseMarkdown(source, template)
       items = [
         {
-          type: template ? 'template' : 'task',
+          type: file.split('/')[0].slice(0, -1),
           id,
           fields: template ? { metadata, body } : { ...metadata, body }
         }
@@ -161,7 +161,7 @@ export function createHistory(io) {
     lastChange = 0
     for (const name of files.sort()) {
       if (!name.endsWith('.json')) continue
-      const match = /^(\d{12})\.(board|agents|call|(?:task|template)\.[a-zA-Z0-9_-]+)\.json$/.exec(name)
+      const match = /^(\d{12})\.(board|agents|call|(?:task|template|record)\.[a-zA-Z0-9_-]+)\.json$/.exec(name)
       const n = Number(match?.[1])
       if (!match || n !== head + 1)
         throw error(
@@ -277,7 +277,7 @@ export function createHistory(io) {
     return [...latest.keys()].map((key) => {
       if (key === 'board' || key === 'agents') return key + '.json'
       const [type, id] = key.split('.')
-      return (type === 'task' ? 'tasks/' : 'templates/') + id + '.md'
+      return type + 's/' + id + '.md'
     })
   }
 
@@ -337,9 +337,9 @@ export function createHistory(io) {
     for (const [n, name] of [...names].reverse()) {
       if ((before && n >= before) || (!calls && name.endsWith('.call.json'))) continue
       if (
-        type === 'task' &&
+        (type === 'task' || type === 'record') &&
         entity_id &&
-        !name.endsWith('.task.' + entity_id + '.json') &&
+        !name.endsWith('.' + type + '.' + entity_id + '.json') &&
         !name.endsWith('.call.json')
       )
         continue

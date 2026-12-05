@@ -247,7 +247,11 @@ export async function createBoardMcp({
     const client = local ?? (await workspaceClient(target.root))
     await client.storage.assertBoardId(target.expectedBoardId)
     return run({
-      state: local ? local.service.state : client.state,
+      async state() {
+        const snapshot = await (local ? local.service.state() : client.state())
+        // A pre-ADR UI can still serve task resources during an upgrade.
+        return { records: [], ...snapshot }
+      },
       async guide() {
         try {
           return await client.storage.readGuide()
@@ -276,7 +280,7 @@ export async function createBoardMcp({
       ]
     }
   }
-  for (const key of ['board', 'agents', 'templates', 'diagnostics', 'dependencies', 'guide']) {
+  for (const key of ['board', 'agents', 'templates', 'records', 'diagnostics', 'dependencies', 'guide']) {
     server.registerResource(key, base + key, { description: 'Current workspace ' + key }, async (uri) =>
       readProject(
         async (p) => {
@@ -291,7 +295,7 @@ export async function createBoardMcp({
       )
     )
   }
-  for (const collection of ['tasks', 'agents', 'templates']) {
+  for (const collection of ['tasks', 'agents', 'templates', 'records']) {
     const template = new ResourceTemplate(base + collection + '/{id}', {
       list: async () =>
         readProject(

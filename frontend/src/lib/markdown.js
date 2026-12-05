@@ -18,13 +18,13 @@ renderer.core.ruler.after('inline', 'task_checkboxes', state => {
     const line = token.map[0]
     const checkbox = new state.Token('html_inline', '', 0)
     const checked = marker[1] !== ' ' ? ' checked' : ''
-    const attribute = criteriaLevel !== null ? 'data-line="' + line + '"' : 'disabled'
-    checkbox.content = '<input type="checkbox" aria-label="Task checklist item" ' + attribute + checked + '>'
+    const attribute = criteriaLevel !== null && !state.env.readOnly ? 'data-line="' + line + '"' : 'disabled'
+    checkbox.content = '<input type="checkbox" aria-label="' + (state.env.readOnly ? 'Checklist item' : 'Task checklist item') + '" ' + attribute + checked + '>'
     first.content = first.content.slice(3)
     token.children.unshift(checkbox)
   }
 })
-export const renderMarkdown = source => renderer.render(source || '')
+export const renderMarkdown = (source, options = {}) => renderer.render(source || '', options)
 
 export function toggleCriterion(source, lineNumber, checked) {
   const lines = source.split('\n')

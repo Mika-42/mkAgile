@@ -36,7 +36,7 @@ const source = ref(''),
       <label
         >Entity<select v-model="entityType">
           <option value="">All entities</option>
-          <option v-for="value in ['task', 'column', 'board', 'agent', 'template', 'file']" :key="value">
+          <option v-for="value in ['task', 'column', 'board', 'agent', 'template', 'record', 'file']" :key="value">
             {{ value }}
           </option>
         </select></label

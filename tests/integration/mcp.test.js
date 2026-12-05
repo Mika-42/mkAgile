@@ -28,7 +28,9 @@ test('MCP stdio discovery, configuration, CLI contention, review and offline beh
     await ok('template_create',{id:'notes',metadata:{type:'documentation'},body:'## Notes'})
     const task=await ok('task_create',{title:'Guide',template:'notes',status:'todo'})
     expect((await client.listResources()).resources.some(r=>r.uri.endsWith(task.id))).toBe(true)
-    expect((await client.listResourceTemplates()).resourceTemplates).toHaveLength(3)
+    expect((await client.listResourceTemplates()).resourceTemplates.map(t => t.uriTemplate)).toEqual(expect.arrayContaining(
+      ['tasks','agents','templates','records'].map(name => 'mkanban://workspace/'+name+'/{id}')
+    ))
     const resource=await client.readResource({uri:'mkanban://workspace/tasks/'+task.id})
     expect(JSON.parse(resource.contents[0].text).body).toBe('## Notes')
     expect((await client.getPrompt({name:'work_on_task',arguments:{agent:'writer'}})).messages).toHaveLength(1)

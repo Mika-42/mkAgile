@@ -1,6 +1,7 @@
 import matter from 'gray-matter'
 import yaml from 'js-yaml'
 import { createHash } from 'node:crypto'
+import { recordIdPattern, recordStatuses } from '../../shared/records.js'
 
 export function error(status, code, message, details) {
   return Object.assign(new Error(message), { status, code, details })
@@ -115,6 +116,20 @@ export function validateTask(task) {
       && Date.parse(claim.expires_at) > Date.parse(claim.claimed_at), 'Invalid claim owner, token or lease dates.')
   }
   return task
+}
+
+export function validateRecord(adr) {
+  validateTree(adr)
+  requireField(record(adr) && recordIdPattern.test(validateId(adr.id)), 'Expected a decision ID such as ADR-0001.')
+  requireField(filled(adr.title), 'Provide a decision title.')
+  requireField(!('dependents' in adr), 'dependents is computed from other decisions.')
+  requireField(recordStatuses.includes(adr.status), 'Choose pending, adopted or rejected.')
+  requireField(filled(adr.rationale), 'Explain the reason for the current decision status.')
+  requireField(Array.isArray(adr.dependencies) && adr.dependencies.every(id =>
+    typeof id === 'string' && recordIdPattern.test(id)), 'Dependencies must be decision IDs.')
+  requireField(new Set(adr.dependencies).size === adr.dependencies.length, 'Each decision dependency must be unique.')
+  requireField(utc(adr.created_at) && utc(adr.updated_at), 'Invalid decision timestamps.')
+  return adr
 }
 
 // Only a literal YAML delimiter is accepted. Never let a Markdown document

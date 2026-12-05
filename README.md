@@ -35,7 +35,7 @@ The browser opens on 127.0.0.1:7331 by default. **Settings → MCP connection** 
 mkanban --workspace /path/to/project --port 8080 --no-open
 ```
 
-To distribute a local npm archive, run `npm pack` in the source checkout. Install it with `npm install -g ./mkanban-1.3.0.tgz`. The package ships the built interface, fonts and planning skill. After upgrading, run `mkanban skill install`, reconnect MCP in the host and restart any UI or HTTP listener from the previous version.
+To distribute a local npm archive, run `npm pack` in the source checkout. Install it with `npm install -g ./mkanban-1.4.0.tgz`. The package ships the built interface, fonts and planning skill. After upgrading, run `mkanban skill install`, reconnect MCP in the host and restart any UI or HTTP listener from the previous version.
 
 ## First task
 
@@ -48,13 +48,15 @@ On the board, choose **Add column** after the last column, enter a name and pres
 
 Use **Gantt** to view tasks with both dates. Drag a bar or its edge to change dates, or open the task to type precise values. Schedule warnings identify prerequisite dates that overlap. **Overview** reports counts, completion, points and agent workloads from the current files. **Settings** manages column order, WIP limits, lease duration, templates and appearance.
 
+Open **Records → New decision** to add an architecture decision record (ADR). Choose **Pending**, **Adopted** or **Rejected** and explain why. Follow the links between decisions or expand **Decision history** for earlier rationales and authors. Agents can read and write the same Markdown records through MCP with the UI open or closed. [Decision journal](docs/records.md)
+
 ## Workspace and coordination
 
 Each task lives at `.kanban/tasks/<id>.md`. Its YAML front matter holds the title, column ID, position, dates, references and reservation. Its Markdown body holds requirements, notes and acceptance criteria. Moving a card updates its fields in place. The ordered columns in `board.json` define the workflow. The agents in `agents.json` define assignees and concurrency limits.
 
 One process at a time owns coordinated writes. The open UI server accepts them on loopback. With the UI closed, the MCP tool acquires ownership for the duration of the call and operates directly on the same files. Both paths check revisions, dependencies, WIP and reservation limits. Use **History** for the workspace journal or open **Task history** on a card for its property changes. [History and attribution](docs/history.md)
 
-Version the board, its `identity.json`, agents, tasks, templates, history directory and generated agent guide. The generated .kanban/.gitignore excludes runtime discovery and temporary files. Agents working in several Git worktrees can use one registered board ID. Its workspace lock arbitrates claims.
+Version the board, its `identity.json`, agents, tasks, templates, decision records, history directory and generated agent guide. The generated .kanban/.gitignore excludes runtime discovery and temporary files. Agents working in several Git worktrees can use one registered board ID. Its workspace lock arbitrates claims.
 
 ## Development
 

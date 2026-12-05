@@ -11,6 +11,8 @@ Use the local UI server's /api prefix and application/json request bodies. A sin
 | GET, POST | /tasks | List or create. Create requires title or a template supplying one |
 | GET | /tasks/available?agent=ID | Available tasks compatible with this worker |
 | GET, PATCH, DELETE | /tasks/:id | Read or supply revision with editable fields for PATCH, revision for DELETE |
+| GET, POST | /records | List the board’s ADRs, newest number first, or create one with title, rationale and optional status, body and dependencies |
+| GET, PATCH, DELETE | /records/:id | Read the ADR and its incoming and outgoing links. Edits and deletions require the last-read revision. A status change requires a rationale. |
 | POST | /tasks/:id/move | revision, status, optional before_id |
 | GET | /dependencies, /tasks/:id/dependencies, /tasks/:id/dependents | Graph or neighboring IDs |
 | POST | /tasks/:id/claim, /tasks/claim-next | agent. Returns task fields, token and expires_at |

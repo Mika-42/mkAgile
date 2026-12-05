@@ -26,7 +26,7 @@ export async function withMcpWorkspace(root, identity, run, {catalog = createCat
             callTool: (name, args) => remote.write('mcp/' + name, 'POST', {...args, board_id:board.board_id})
           })
         } catch (issue) {
-          if (issue.code === 'NOT_FOUND' && issue.message === 'Unknown API endpoint.') {
+          if (issue.code === 'UNKNOWN_TOOL' || (issue.code === 'NOT_FOUND' && issue.message === 'Unknown API endpoint.')) {
             throw Object.assign(
               new Error('Restart the older MKanban UI process once to enable the updated MCP protocol.'),
               { code: 'COORDINATOR_UPGRADE_REQUIRED', status: 409 }
