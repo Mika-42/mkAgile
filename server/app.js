@@ -17,7 +17,7 @@ function requestIdentity(req, mcp = false) {
   catch { throw fail(400,'INVALID_ACTOR','Invalid encoded actor name.') }
   return attribution(mcp ? 'mcp' : req.get('X-MKanban-Source') || 'api', actor, req.get('X-MKanban-Session'))
 }
-function safeLocalRequest(req, res, next) {
+export function safeLocalRequest(req, res, next) {
   const host = req.headers.host
   const port = req.socket.localPort
   const allowed = ['127.0.0.1', 'localhost', '[::1]'].flatMap(name =>
@@ -34,10 +34,11 @@ function safeLocalRequest(req, res, next) {
 }
 const asyncHandler = fn => (req, res, next) => Promise.resolve(fn(req, res)).catch(next)
 
-export function createApp({storage, service, events}) {
+export function createApp({storage, service, events, mcp}) {
   const app = express()
   app.disable('x-powered-by')
   app.use(safeLocalRequest)
+  if (mcp) app.use('/mcp', mcp.router)
   app.use('/api', (req, res, next) => {
     res.set('Cache-Control', 'no-store')
     // Discovery metadata may outlive a process. Fence CLI writes even if a
@@ -51,6 +52,9 @@ export function createApp({storage, service, events}) {
       return next(fail(415, 'JSON_REQUIRED', 'Use application/json for request bodies.'))
     }
     next()
+  }, async (req, _res, next) => {
+    if (req.get('X-MKanban-Board')) await storage.assertBoardId(req.get('X-MKanban-Board'))
+    next()
   }, express.json({limit: '1mb', strict: true}))
   app.get('/api/events', events.connect)
   app.get('/api/history', asyncHandler(async (req,res) => res.json(await service.history(req.query))))
@@ -58,7 +62,7 @@ export function createApp({storage, service, events}) {
     const result = await service.callTool(req.params.tool, req.body ?? {}, requestIdentity(req,true))
     res.json(result)
   }))
-  app.get('/api/workspace', (_req, res) => res.json({workspace: storage.root}))
+  app.get('/api/workspace', async (req, res) => res.json({workspace:storage.root, board_id:await storage.readBoardId(), mcp_url:'http://127.0.0.1:'+req.socket.localPort+'/mcp'}))
   function read(route, select) {
     app.get('/api/' + route, asyncHandler(async (req, res) => {
       const state = await service.state(typeof req.query.agent === 'string' ? req.query.agent : undefined)

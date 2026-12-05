@@ -6,8 +6,9 @@ const unavailable = () => Object.assign(
   {code: 'SERVER_UNAVAILABLE', status: 503, beforeDispatch:true}
 )
 
-export async function workspaceClient(workspace, identity = {source:'cli'}) {
+export async function workspaceClient(workspace, identity = {source:'cli'}, expectedBoardId) {
   const storage = await openStorage(workspace)
+  await storage.assertBoardId(expectedBoardId)
   const runtime = await storage.readRuntime()
   const port = runtime?.port
   const base = Number.isInteger(port) && port > 0 && port <= 65535 ? 'http://127.0.0.1:' + port + '/api/' : null
@@ -18,6 +19,7 @@ export async function workspaceClient(workspace, identity = {source:'cli'}) {
       response = await fetch(base + route, {
         method, headers: {'Content-Type': 'application/json', 'X-MKanban-Workspace': encodeURIComponent(storage.root),
           'X-MKanban-Source':identity.source,
+          ...(expectedBoardId ? {'X-MKanban-Board':expectedBoardId} : {}),
           ...(identity.actor ? {'X-MKanban-Actor':encodeURIComponent(identity.actor)} : {}),
           ...(identity.session ? {'X-MKanban-Session':identity.session} : {})},
         redirect: 'error', signal: AbortSignal.timeout(30000),
@@ -47,6 +49,7 @@ export async function workspaceClient(workspace, identity = {source:'cli'}) {
   return {
     storage,
     online,
+    connectionInfo: () => request('workspace'),
     async state(agent) {
       if (await online()) return request('state' + (agent ? '?agent=' + encodeURIComponent(agent) : ''))
       return createService(storage).state(agent)

@@ -60,12 +60,12 @@ const projectDirectory = z
   .min(1)
   .optional()
   .describe(
-    'Absolute local project directory from your current agent session. Supply on each call if the MCP host shares one connection across projects. Otherwise the host root or launch directory is used.'
+    'Explicit local project directory for project-based workflows. Prefer a registered board_id.'
   )
 function tool(name, description, shape, execute, { readOnly = false, target } = {}) {
   workspaceTools.set(name, {
     description,
-    schema: z.strictObject({ ...shape, as_actor: identityField, project_dir: projectDirectory }),
+    schema: z.strictObject({ ...shape, as_actor: identityField, board_id:id.optional().describe('Stable board ID returned by board_list, board_resolve or board_create.'), project_dir: projectDirectory }),
     execute,
     readOnly,
     target
@@ -93,7 +93,7 @@ export function find(items, key) {
 }
 tool(
   'workspace_status',
-  'Initialize the workspace if needed. Inspect project, diagnostics and mode. Both embedded and server modes support writes; no serve command is needed.',
+  'Confirm the selected board ID and name, counts, diagnostics and UI availability. The board supports planning and writes in both embedded and server modes.',
   {},
   async (project) => {
     const s = await project.state()

@@ -3,12 +3,15 @@ import {createApp} from './app.js'
 import {watchWorkspace} from './events.js'
 import {openStorage} from './storage.js'
 import {createService} from './service.js'
+import {createCatalog} from './catalog.js'
+import {createMcpEndpoint} from './mcp-http.js'
 
-export async function startServer(workspace = process.cwd(), {port = 7331, identity} = {}) {
+export async function startServer(workspace = process.cwd(), {port = 7331, identity, expectedBoardId, catalog = createCatalog()} = {}) {
   if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error('Port must be an integer between 0 and 65535.')
   const storage = await openStorage(workspace)
+  await storage.assertBoardId(expectedBoardId)
   await storage.acquire()
-  let events, service
+  let events, service, mcp
   let server
   let closing
   async function shutdown() {
@@ -16,6 +19,7 @@ export async function startServer(workspace = process.cwd(), {port = 7331, ident
     // ownership until every in-flight mutation has returned.
     const drained = server?.listening ? new Promise((resolve, reject) =>
       server.close(error => error ? reject(error) : resolve())) : Promise.resolve()
+    await mcp?.close()
     await events?.close()
     server?.closeIdleConnections()
     await drained
@@ -24,7 +28,8 @@ export async function startServer(workspace = process.cwd(), {port = 7331, ident
   }
   const close = () => closing ??= shutdown()
   try {
-    await storage.init(identity)
+    await storage.init(identity,{expectedBoardId})
+    const board = await catalog.remember(storage)
     service = createService(storage, {online:true,onActivity(dataChanged) {
       events?.invalidate('history.updated')
       if (dataChanged) events?.invalidate('workspace.updated')
@@ -32,7 +37,8 @@ export async function startServer(workspace = process.cwd(), {port = 7331, ident
     await service.state()
     events = await watchWorkspace(storage.root, files => service.observe(files))
     await service.observe()
-    const app = createApp({storage, service, events})
+    mcp = createMcpEndpoint({workspace:storage.root, expectedBoardId:board.board_id, local:{storage, service}, catalog})
+    const app = createApp({storage, service, events, mcp})
     server = http.createServer(app)
     await new Promise((resolve, reject) => {
       server.once('error', reject)

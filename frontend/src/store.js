@@ -38,6 +38,7 @@ export const useWorkspace = defineStore('workspace', () => {
   function history(query) {
     return request('GET','/history?'+new URLSearchParams(query))
   }
+  function connectionInfo() { return request('GET','/workspace') }
   const editor = ref(null)
   const message = ref('')
   const loadError = ref('')
@@ -120,5 +121,5 @@ export const useWorkspace = defineStore('workspace', () => {
   function newTask(status) { editor.value = { id: null, status: status || board.value?.columns[0]?.id } }
   function closeEditor() { editor.value = null }
   return { board, tasks, agents, templates, diagnostics, workspace, editor, message, loadError,
-    history, historyVersion, actor, setActor, loaded, connected, theme, connect, disconnect, reload, mutate, notify, setTheme, openTask, newTask, closeEditor }
+    history, historyVersion, connectionInfo, actor, setActor, loaded, connected, theme, connect, disconnect, reload, mutate, notify, setTheme, openTask, newTask, closeEditor }
 })

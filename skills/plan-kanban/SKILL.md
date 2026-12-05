@@ -1,16 +1,16 @@
 ---
 name: plan-kanban
-description: Turn a project brief and the current repository into a persisted MKanban board with actionable tasks, acceptance criteria and dependencies. Use this when asked to plan a project in MKanban.
+description: Find or create a named MKanban board and turn a project brief into persisted tasks, acceptance criteria and dependencies. Use this when asked to plan a project in MKanban.
 user-invocable: true
 ---
 
 # Plan a project in MKanban
 
-Use MKanban MCP tools to build the actual board in the current project. The first call initializes it automatically. Both embedded and server modes support writes. The user can open the interface later.
+Use the MKanban MCP tools directly. The user can open the live interface during or after planning. Planning works with the UI closed.
 
-1. Read the user's brief and inspect relevant project files with the host's read tools. If the goal is missing, ask for it. Determine the current project directory from the host session or its working-directory tool. The agent can obtain this itself.
-2. Discover the MKanban tools in the host. DeepSeek Harness exposes names such as `mcp__mkanban__workspace_status` and `mcp__mkanban__plan_apply`. When the host loads tools on demand, use its tool loader. Pass the current project directory as `project_dir` on each tool call when sharing one connection across projects. Call workspace_status, verify its workspace and check diagnostics. Use task_list and task_get to identify existing work. Reuse an existing task by its immutable ID when it satisfies a prerequisite.
-3. Derive a complete, actionable breakdown covering the deliverables, verification and integration required by the brief. Provide a clear title and a Markdown body with the objective and testable checkboxes under “## Acceptance Criteria”. Identify independent work and finish-to-start dependencies.
-4. Choose a stable plan_id and a stable key for each task. Call plan_apply with the tasks, linking keys using depends_on and existing task IDs using dependencies. Supply as_actor with your real logical worker name when available. Choose an initial column from the board or use its default. Submit this plan before reporting completion.
+1. Read the brief and relevant project files in the host session. Use the board name or ID supplied by the user. For a new project with no board name, derive a recognizable name from the brief or repository. If the goal is missing, ask for it.
+2. Discover the tools in the host. DeepSeek Harness exposes names such as `mcp__mkanban__board_resolve` and `mcp__mkanban__plan_apply`. On the global connection, call `board_resolve` with the name or ID. Use `board_list` to see candidates. If a board for the project needs creating and the lookup returns `BOARD_NOT_FOUND`, call `board_create` with the chosen name. On a connection pinned to one board, use `workspace_status` to confirm that board matches the request. If several boards match or an existing board is unavailable, confirm the intended board before making changes.
+3. Keep the returned `board_id` and send it on every workspace call, including `workspace_status`, `task_list`, `plan_apply` and `history_list`. Check diagnostics and existing tasks. Reuse existing prerequisite IDs where appropriate. The code checkout and the board can live in different places.
+4. Break down the brief into deliverables, integration work and verification. Give each task a clear title, an objective and testable checkboxes under “## Acceptance Criteria”. Choose a stable `plan_id` and task keys. Call `plan_apply` with the board ID, tasks, `depends_on` for prerequisite keys and `dependencies` for existing task IDs. Supply your worker name as `as_actor` and use the board's default initial column unless another is requested.
 5. On a partial write or lost result, inspect the board and retry with the same plan_id and keys. Existing planned tasks keep their local edits. To revise one intentionally, read its latest revision and use task_update.
-6. Verify the returned mapping and report the created and reused task IDs to the user. Planning ends with the persisted board. Claim and implement work only when requested.
+6. Verify the returned mapping. Report the board name, board ID and created or reused tasks. The user can open it from any terminal with `mkanban --board "<board name>"`. Claim and implement work only when requested.

@@ -1,10 +1,10 @@
 # REST and events
 
-Use the local server's /api prefix and application/json request bodies. A single-resource response returns the entity. Lists use an object named for the resource. Create returns 201, successful deletion 204. IDs in paths identify workspace entities. Browser origins must match the local server. External CLI clients may set X-MKanban-Workspace to the URL-encoded canonical path to detect an unexpected workspace.
+Use the local UI server's /api prefix and application/json request bodies. A single-resource response returns the entity. Lists use an object named for the resource. Create returns 201, successful deletion 204. IDs in paths identify workspace entities. Browser origins must match the local server. Clients can set X-MKanban-Board to the expected board ID or X-MKanban-Workspace to its URL-encoded canonical path. MCP clients connect to the separate Streamable HTTP endpoint at `/mcp`. [MCP configuration](mcp.md)
 
 | Method | Path under /api | Body or result |
 | --- | --- | --- |
-| GET | /workspace, /workspace/diagnostics, /state | Workspace path, diagnostics list, or full derived snapshot |
+| GET | /workspace, /workspace/diagnostics, /state | Workspace path, board_id and mcp_url, diagnostics list, or full derived snapshot respectively |
 | GET, PATCH | /board | Board configuration. Patch name, description, default_claim_minutes or ordered columns |
 | POST | /board/columns | Column fields |
 | PATCH, DELETE | /board/columns/:id | Edit properties or delete. Optional move_to explicitly migrates tasks |

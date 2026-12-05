@@ -3,6 +3,8 @@ import {Client} from '@modelcontextprotocol/sdk/client/index.js'
 import {StdioClientTransport} from '@modelcontextprotocol/sdk/client/stdio.js'
 import {execFile} from 'node:child_process'
 import {promisify} from 'node:util'
+import {access} from 'node:fs/promises'
+import {join} from 'node:path'
 import {fileURLToPath} from 'node:url'
 import {testWorkspace} from './workspace.js'
 
@@ -11,7 +13,7 @@ test('MCP stdio discovery, configuration, CLI contention, review and offline beh
   const owner=await start()
   const bin=fileURLToPath(new URL('../../bin/mkanban.js',import.meta.url))
   const client=new Client({name:'integration-client',version:'1'})
-  await client.connect(new StdioClientTransport({command:process.execPath,args:[bin,'mcp','--workspace',workspace]}))
+  await client.connect(new StdioClientTransport({command:process.execPath,args:[bin,'mcp','--workspace',workspace],env:{MKANBAN_HOME:process.env.MKANBAN_HOME}}))
   try {
     const tools=await client.listTools()
     expect(tools.tools.map(t=>t.name)).toContain('column_delete')
@@ -49,30 +51,36 @@ test('MCP stdio discovery, configuration, CLI contention, review and offline beh
   } finally {await client.close()}
 })
 
-test('path-free MCP follows host roots and falls back to the launch directory for hosts without roots', async context => {
+test('path-free MCP follows declared host roots and requires a selection when the host supplies none', async context => {
   const {ListRootsRequestSchema} = await import('@modelcontextprotocol/sdk/types.js')
   const {pathToFileURL} = await import('node:url')
   const a = await testWorkspace(context)
   const b = await testWorkspace(context)
+  const cold = await testWorkspace(context)
   await Promise.all([a.start(), b.start()])
   const bin = fileURLToPath(new URL('../../bin/mkanban.js', import.meta.url))
   for (const advertise of [false,true]) {
     const client = new Client({name:'project-host',version:'1'}, {capabilities:advertise ? {roots:{}} : {}})
     let roots = [{uri:pathToFileURL(b.workspace).href}]
     if (advertise) client.setRequestHandler(ListRootsRequestSchema, () => ({roots}))
-    await client.connect(new StdioClientTransport({command:process.execPath,args:[bin,'mcp'],cwd:a.workspace}))
+    await client.connect(new StdioClientTransport({command:process.execPath,args:[bin,'mcp'],cwd:a.workspace,env:{MKANBAN_HOME:process.env.MKANBAN_HOME}}))
     try {
       const status = async (args={}) => (await client.callTool({name:'workspace_status',arguments:args})).structuredContent
-      expect((await status()).workspace).toBe(advertise ? b.workspace : a.workspace)
+      if (advertise) expect((await status()).workspace).toBe(b.workspace)
+      else expect((await status()).error.code).toBe('BOARD_REQUIRED')
       if (advertise) {
+        expect((await client.callTool({name:'task_create',arguments:{title:'Unscoped'}})).structuredContent.error.code).toBe('BOARD_REQUIRED')
         expect((await status({project_dir:a.workspace})).error.code).toBe('WORKSPACE_MISMATCH')
         roots.push({uri:pathToFileURL(a.workspace).href})
         expect((await status()).error.code).toBe('WORKSPACE_AMBIGUOUS')
         expect((await status({project_dir:b.workspace})).workspace).toBe(b.workspace)
         roots.shift()
         expect((await status()).workspace).toBe(a.workspace)
+        roots=[{uri:pathToFileURL(cold.workspace).href}]
+        expect((await status()).error.code).toBe('BOARD_REQUIRED')
+        await expect(access(join(cold.workspace,'.kanban'))).rejects.toMatchObject({code:'ENOENT'})
         roots=[]
-        expect((await status()).workspace).toBe(a.workspace)
+        expect((await status()).error.code).toBe('BOARD_REQUIRED')
       } else expect((await status({project_dir:b.workspace})).workspace).toBe(b.workspace)
     } finally { await client.close() }
   }

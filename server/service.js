@@ -426,8 +426,10 @@ export function createService(storage, {online = false, onActivity = () => {}} =
       return enqueue(() => storage.history.run(context,async ()=>{
         const parsed=tool.schema.safeParse(input)
         if (!parsed.success) fail(422,'INVALID_TOOL_INPUT',parsed.error.issues.map(i=>i.path.join('.')+' '+i.message).join(', '))
-        const {as_actor,project_dir,...args}=parsed.data
+        const {as_actor,project_dir,board_id,...args}=parsed.data
+        await storage.assertBoardId(board_id)
         const result=await tool.execute(project,args)
+        if (name === 'workspace_status') result.board_id = await storage.readBoardId()
         return result ?? {deleted:true}
       }))
     }

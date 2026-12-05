@@ -1,10 +1,12 @@
 import { constants } from 'node:fs'
-import { copyFile, mkdir, readFile } from 'node:fs/promises'
+import { createHash, randomUUID } from 'node:crypto'
+import { copyFile, mkdir, readFile, rename, rm } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 export const skillPath = fileURLToPath(new URL('../skills/plan-kanban/SKILL.md', import.meta.url))
+const previousBundledSkills = new Set(['ea15d9abdd3ed7868d22a5cb69677b33542de4563246152919ce32c659546b46'])
 
 export async function installSkill(directory) {
   const root = directory ?? join(process.env.DSH_HOME || join(homedir(), '.dsh'), 'skills')
@@ -15,8 +17,9 @@ export async function installSkill(directory) {
   } catch (issue) {
     if (issue.code !== 'EEXIST') throw issue
     const [bundled, installed] = await Promise.all([readFile(skillPath), readFile(destination)])
-    if (!installed.equals(bundled)) {
-      throw Object.assign(
+    if (installed.equals(bundled)) return destination
+    const customized = () =>
+      Object.assign(
         new Error(
           'A different skill exists at ' +
             destination +
@@ -26,6 +29,16 @@ export async function installSkill(directory) {
         ),
         { code: 'SKILL_EXISTS' }
       )
+    if (!previousBundledSkills.has(createHash('sha256').update(installed).digest('hex'))) throw customized()
+    const temporary = destination + '.' + randomUUID() + '.tmp'
+    await copyFile(skillPath, temporary, constants.COPYFILE_EXCL)
+    try {
+      const current = await readFile(destination)
+      if (current.equals(bundled)) return destination
+      if (!current.equals(installed)) throw customized()
+      await rename(temporary, destination)
+    } finally {
+      await rm(temporary, { force: true })
     }
   }
   return destination

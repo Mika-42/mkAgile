@@ -17,57 +17,167 @@ import { withMcpWorkspace } from './mcp-workspace.js'
 import { workspaceClient } from './client.js'
 import { skillPath } from './skill.js'
 import { agentInstructions } from '../server/filesystem/defaults.js'
+import { createCatalog, normalizeBoardName } from '../server/catalog.js'
+import { openStorage } from '../server/storage.js'
+import { error } from '../server/filesystem/metadata.js'
+import { createManagedBoard } from './boards.js'
 
-const instructions =
-  'The first tool call initializes the local board. All tools work with the UI closed. When your host shares MCP across projects, supply the absolute working directory of your current project as project_dir on every tool call. Use workspace_status to verify it. To plan, inspect the brief and repository, then persist tasks and dependencies with plan_apply. Use a stable as_actor to identify your work. Claim before implementation and submit for review.'
-
-export async function serveMcp(workspace, version, actor) {
-  const launchRoot = await realpath(workspace ?? process.cwd())
+export async function createBoardMcp({
+  workspace,
+  expectedBoardId,
+  version,
+  actor,
+  catalog = createCatalog(),
+  local,
+  catalogOnly = false
+}) {
+  version ??= JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8')).version
+  const pinnedRoot = workspace ? await realpath(workspace) : null
+  const selectionInstructions = pinnedRoot
+    ? 'This connection is pinned to one board. Confirm its name and board_id with workspace_status. Use the global mkanban mcp connection for other boards.'
+    : 'Find the intended board with board_list or board_resolve. Use board_create to create a named board. Pass its board_id on every task, plan and history call. Confirm the target with workspace_status.'
+  const instructions =
+    selectionInstructions +
+    ' MCP works with the UI closed. Use a stable as_actor for attribution. Claim before implementation and submit for review.'
   const session = randomUUID()
   const server = new McpServer({ name: 'mkanban', version }, { instructions, capabilities: { tools: {} } })
 
-  async function selectedRoot(directory) {
+  async function selectTarget(directory, boardId, optional = false) {
+    if (directory !== undefined && boardId !== undefined)
+      throw error(400, 'CONFLICTING_SELECTORS', 'Choose board_id or project_dir for this call.')
     if (directory !== undefined && (typeof directory !== 'string' || !isAbsolute(directory))) {
-      throw Object.assign(new Error('project_dir must be an absolute local project directory.'), {
-        code: 'INVALID_PROJECT_DIR'
-      })
+      throw error(400, 'INVALID_PROJECT_DIR', 'project_dir must be an absolute local project directory.')
     }
+    if (pinnedRoot) {
+      if (directory !== undefined && (await realpath(directory)) !== pinnedRoot)
+        throw error(409, 'WORKSPACE_MISMATCH', 'This connection is pinned to one workspace.')
+      if (
+        boardId !== undefined &&
+        boardId !== (expectedBoardId ?? (await (await openStorage(pinnedRoot)).readBoardId()))
+      ) {
+        throw error(409, 'BOARD_MISMATCH', 'This connection is pinned to another board.')
+      }
+      return { root: pinnedRoot, expectedBoardId: expectedBoardId ?? boardId, selection: 'pinned' }
+    }
+    if (boardId !== undefined) {
+      const board = await catalog.lookup(boardId, true)
+      return { root: board.workspace, expectedBoardId: board.board_id, selection: 'board_id' }
+    }
+    if (catalogOnly && directory !== undefined)
+      throw error(400, 'BOARD_REQUIRED', 'Use a registered board_id on the global HTTP endpoint.')
     const requested = directory === undefined ? undefined : await realpath(directory)
-    if (workspace) {
-      if (requested && requested !== launchRoot)
-        throw Object.assign(new Error('This MCP connection is pinned with --workspace.'), {
-          code: 'WORKSPACE_MISMATCH'
-        })
-      return launchRoot
+    const { roots } =
+      !catalogOnly && server.server.getClientCapabilities()?.roots
+        ? await server.server.listRoots()
+        : { roots: [] }
+    if (!roots.length) {
+      if (requested) return { root: requested, selection: 'project_dir' }
+      if (optional) return null
+      throw error(
+        400,
+        'BOARD_REQUIRED',
+        'Use board_list or board_create and pass board_id. No project was selected by the host.'
+      )
     }
-    if (!server.server.getClientCapabilities()?.roots) return requested ?? launchRoot
-    const { roots } = await server.server.listRoots()
-    if (!roots.length) return requested ?? launchRoot
-    const local = roots.filter((root) => root.uri.startsWith('file:'))
+    const localRoots = roots.filter((root) => root.uri.startsWith('file:'))
     if (requested) {
-      for (const root of local) {
+      for (const root of localRoots) {
         const canonical = await realpath(fileURLToPath(root.uri)).catch(() => undefined)
-        if (canonical === requested) return requested
+        if (canonical === requested) return { root: requested, selection: 'project_dir' }
       }
       throw Object.assign(new Error('Choose a project_dir listed in the MCP host roots.'), {
         code: 'WORKSPACE_MISMATCH'
       })
     }
-    if (roots.length === 1 && local.length === 1) return fileURLToPath(local[0].uri)
+    if (roots.length === 1 && localRoots.length === 1) {
+      try {
+        const storage = await openStorage(fileURLToPath(localRoots[0].uri))
+        await storage.readBoardName()
+        return { root: storage.root, selection: 'host_root' }
+      } catch (issue) {
+        if (issue.code !== 'ENOENT') throw issue
+        if (optional) return null
+        throw error(
+          400,
+          'BOARD_REQUIRED',
+          'This host root has no board. Select a registered board or create a named one.'
+        )
+      }
+    }
+    if (optional) return null
     throw Object.assign(
       new Error('Choose one local project with project_dir or open one root in the host.'),
       { code: 'WORKSPACE_AMBIGUOUS' }
     )
   }
-  async function useProject(run, asActor, directory) {
-    const identity = attribution('mcp', asActor || actor || server.server.getClientVersion()?.name, session)
-    return withMcpWorkspace(await selectedRoot(directory), identity, run)
+  const identity = (asActor) =>
+    attribution('mcp', asActor || actor || server.server.getClientVersion()?.name, session)
+  async function listBoards(query = '') {
+    if (!pinnedRoot) return catalog.list(query)
+    const storage = local?.storage ?? (await openStorage(pinnedRoot))
+    await storage.assertBoardId(expectedBoardId)
+    const [board_id, name] = await Promise.all([
+      storage.readBoardId(),
+      storage.readBoardName().catch(() => '')
+    ])
+    const term = normalizeBoardName(query)
+    return board_id && (normalizeBoardName(name).includes(term) || board_id.includes(term))
+      ? [{ board_id, name, workspace: pinnedRoot, available: true }]
+      : []
   }
 
-  const tools = Array.from(workspaceTools, ([name, tool]) => ({
+  const catalogTools = new Map([
+    [
+      'board_list',
+      {
+        description:
+          'List registered boards or search their names. Returns stable board_id values, names, locations and availability without opening a board.',
+        schema: z.strictObject({ query: z.string().optional() }),
+        readOnly: true,
+        run: async (args) => ({ boards: await listBoards(args.query) })
+      }
+    ],
+    [
+      'board_resolve',
+      {
+        description:
+          'Find a board by exact name or ID. Pass the returned board_id on subsequent calls. Ambiguous names return candidates.',
+        schema: z.strictObject({ reference: z.string().min(1) }),
+        readOnly: true,
+        run: async ({ reference }) => {
+          if (!pinnedRoot) return catalog.lookup(reference)
+          const [board] = await listBoards()
+          if (
+            board &&
+            [board.board_id, normalizeBoardName(board.name)].includes(normalizeBoardName(reference))
+          )
+            return board
+          throw error(404, 'BOARD_NOT_FOUND', 'This board is outside the pinned connection.')
+        }
+      }
+    ]
+  ])
+  if (!pinnedRoot)
+    catalogTools.set('board_create', {
+      description:
+        'Find or create a named board. New boards use the local central store. Returns a stable board_id. No project directory or UI needed.',
+      schema: z.strictObject({
+        name: z.string().trim().min(1).max(150),
+        as_actor: workspaceTools.get('workspace_status').schema.shape.as_actor
+      }),
+      readOnly: false,
+      run: (args) => createManagedBoard(catalog, args.name, identity(args.as_actor))
+    })
+
+  const tools = Array.from([...catalogTools, ...workspaceTools], ([name, tool]) => ({
     name,
     description: tool.description,
-    inputSchema: z.toJSONSchema(tool.schema, { target: 'draft-7', io: 'input' }),
+    inputSchema: z.toJSONSchema(
+      (catalogOnly || local) && workspaceTools.has(name)
+        ? tool.schema.omit({ project_dir: true })
+        : tool.schema,
+      { target: 'draft-7', io: 'input' }
+    ),
     annotations: {
       readOnlyHint: tool.readOnly,
       destructiveHint: !tool.readOnly,
@@ -79,15 +189,37 @@ export async function serveMcp(workspace, version, actor) {
   server.server.setRequestHandler(
     CallToolRequestSchema,
     async ({ params: { name, arguments: args = {} } }) => {
-      const tool = workspaceTools.get(name)
+      const catalogTool = catalogTools.get(name)
+      const tool = catalogTool ?? workspaceTools.get(name)
       if (!tool) throw new McpError(ErrorCode.InvalidParams, 'Unknown MKanban tool.')
       try {
-        // A claim's agent is an actor. A list filter or assignee is only the subject of the call.
-        const claiming = ['task_claim', 'claim_next', 'task_renew'].includes(name)
-        const author = tool.schema.shape.as_actor.safeParse(
-          args.as_actor ?? (claiming ? args.agent : undefined)
-        )
-        const data = await useProject((p) => p.callTool(name, args), author.data, args.project_dir)
+        let data
+        if (catalogTool) {
+          const parsed = tool.schema.safeParse(args)
+          if (!parsed.success) throw error(422, 'INVALID_TOOL_INPUT', parsed.error.message)
+          data = await catalogTool.run(parsed.data)
+        } else {
+          const target = await selectTarget(args.project_dir, args.board_id)
+          if (target.selection === 'host_root' && !tool.readOnly) {
+            throw error(
+              400,
+              'BOARD_REQUIRED',
+              'Confirm the board_id with workspace_status or board_list before changing a board.'
+            )
+          }
+          const claiming = ['task_claim', 'claim_next', 'task_renew'].includes(name)
+          const author = tool.schema.shape.as_actor.safeParse(
+            args.as_actor ?? (claiming ? args.agent : undefined)
+          )
+          const caller = identity(author.data)
+          data = local
+            ? await local.service.callTool(name, { ...args, board_id: target.expectedBoardId }, caller)
+            : await withMcpWorkspace(target.root, caller, (p) => p.callTool(name, args), {
+                catalog,
+                expectedBoardId: target.expectedBoardId
+              })
+          if (name === 'workspace_status') data.selection = target.selection
+        }
         return { content: [{ type: 'text', text: JSON.stringify(data) }], structuredContent: data }
       } catch (error) {
         const data = {
@@ -109,10 +241,13 @@ export async function serveMcp(workspace, version, actor) {
   const base = 'mkanban://workspace/'
   // Hosts can enumerate resources while opening a connection shared by many projects.
   // Passive discovery should never create a board in the host process's launch directory.
-  async function readProject(run) {
-    const client = await workspaceClient(await selectedRoot())
+  async function readProject(run, fallback) {
+    const target = await selectTarget(undefined, undefined, fallback !== undefined)
+    if (!target) return fallback
+    const client = local ?? (await workspaceClient(target.root))
+    await client.storage.assertBoardId(target.expectedBoardId)
     return run({
-      state: client.state,
+      state: local ? local.service.state : client.state,
       async guide() {
         try {
           return await client.storage.readGuide()
@@ -123,6 +258,12 @@ export async function serveMcp(workspace, version, actor) {
       }
     })
   }
+  server.registerResource(
+    'boards',
+    'mkanban://boards',
+    { description: 'Registered Kanban boards and stable IDs' },
+    async (uri) => contents(uri, { boards: await listBoards() })
+  )
   function contents(uri, value) {
     const markdown = typeof value === 'string'
     return {
@@ -137,26 +278,32 @@ export async function serveMcp(workspace, version, actor) {
   }
   for (const key of ['board', 'agents', 'templates', 'diagnostics', 'dependencies', 'guide']) {
     server.registerResource(key, base + key, { description: 'Current workspace ' + key }, async (uri) =>
-      readProject(async (p) => {
-        if (key === 'guide') return contents(uri, await p.guide())
-        const s = await p.state()
-        return contents(
-          uri,
-          key === 'dependencies' ? Object.fromEntries(s.tasks.map((t) => [t.id, t.dependencies])) : s[key]
-        )
-      })
+      readProject(
+        async (p) => {
+          if (key === 'guide') return contents(uri, await p.guide())
+          const s = await p.state()
+          return contents(
+            uri,
+            key === 'dependencies' ? Object.fromEntries(s.tasks.map((t) => [t.id, t.dependencies])) : s[key]
+          )
+        },
+        key === 'guide' ? contents(uri, agentInstructions) : undefined
+      )
     )
   }
   for (const collection of ['tasks', 'agents', 'templates']) {
     const template = new ResourceTemplate(base + collection + '/{id}', {
       list: async () =>
-        readProject(async (p) => ({
-          resources: (await p.state())[collection].map((t) => ({
-            name: t.title || t.name || t.id,
-            uri: base + collection + '/' + encodeURIComponent(t.id),
-            mimeType: 'application/json'
-          }))
-        }))
+        readProject(
+          async (p) => ({
+            resources: (await p.state())[collection].map((t) => ({
+              name: t.title || t.name || t.id,
+              uri: base + collection + '/' + encodeURIComponent(t.id),
+              mimeType: 'application/json'
+            }))
+          }),
+          { resources: [] }
+        )
     })
     server.registerResource(
       collection + '_detail',
@@ -186,5 +333,10 @@ export async function serveMcp(workspace, version, actor) {
     },
     async ({ brief }) => message((await readFile(skillPath, 'utf8')) + '\n\n## Project brief\n\n' + brief)
   )
+  return server
+}
+
+export async function serveMcp(options) {
+  const server = await createBoardMcp(options)
   await server.connect(new StdioServerTransport())
 }

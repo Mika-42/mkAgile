@@ -28,18 +28,20 @@ export function defaultTemplates() {
   }))
 }
 
-// SHA-256 of the exact guides shipped in v1.0 and v1.1. Preserve locally edited guides.
+// SHA-256 of previously shipped guides. Preserve locally edited guides.
 export const previousGuideRevisions = new Set([
   '63b8efedbd57970401f611e5b245594fb40cbfa2e61ac4b13cea5c0405eee202',
-  '026dec0bc010ae77bb772e2b267054663c108506148f02c5364a074b7d8a540d'
+  '026dec0bc010ae77bb772e2b267054663c108506148f02c5364a074b7d8a540d',
+  '99422890557ccb8865d07ac0551701d09bfe4366be1339770152594af6314742'
 ])
 
 export const agentInstructions = `# Working with MKanban
 
 Use this project's board for task coordination. Connect the host to the stdio
-command \`mkanban mcp\`. The first workspace call initializes the board.
-All MCP tools work when the browser is closed, including planning, writes
-and claims. Humans can run \`mkanban\` whenever they want a live view.
+command \`mkanban mcp\`. Use board_resolve with the requested board name or
+the board_id in .kanban/identity.json. Pass the returned board_id on each
+workspace call. Planning, writes and claims work with the UI closed.
+Humans can run \`mkanban --board "<board name>"\` for a live view.
 
 ## Data and commands
 
@@ -58,10 +60,11 @@ are recorded at observation time with an unknown author.
 
 ## MCP clients
 
-Read mkanban://workspace/guide and discover tool schemas with tools/list.
-Use workspace_status to check the selected folder. If the host shares its
-connection across projects, supply the session's project directory as
-project_dir on each tool call. Use a single canonical board across worktrees.
+Discover tool schemas with tools/list. Use board_list to find existing
+boards and board_create to create a named board in the local catalog.
+Check the board_id and name with workspace_status. Use the same board_id
+across worktrees. A pinned connection already targets its board and exposes
+its guide at mkanban://workspace/guide.
 Provide your stable name as as_actor. Use /plan-kanban to turn a brief into
 tasks with acceptance criteria and dependencies. Use plan_apply with stable
 plan and task keys for retries. Use history_list to inspect changes.

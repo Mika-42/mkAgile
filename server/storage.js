@@ -17,6 +17,8 @@ const MAX_BYTES = 8 * 1024 * 1024
 const byteLimit = parts => parts[0] === 'history' ? 64 * MAX_BYTES : MAX_BYTES
 const json = data => JSON.stringify(data, null, 2) + '\n'
 const ownershipFile = ['runtime', 'owner.json']
+const identityFile = ['identity.json']
+export const isBoardId = value => typeof value === 'string' && /^board-[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(value)
 
 // A hostname alone cannot distinguish PID namespaces or even separate machines.
 async function processScope() {
@@ -169,15 +171,39 @@ export async function openStorage(workspace, { initialize = false } = {}) {
     return paths
   }
 
-  async function init(identity = {source:'system',actor:'MKanban'}) {
+  async function readBoardId() {
+    const text = await optional(identityFile)
+    if (text === null) return null
+    let id
+    try { id = JSON.parse(text).board_id } catch { /* Report the identity file, not its contents. */ }
+    if (!isBoardId(id)) {
+      throw error(422, 'INVALID_BOARD_ID', 'Invalid .kanban/identity.json.')
+    }
+    return id
+  }
+
+  async function assertBoardId(expected) {
+    if (expected && await readBoardId() !== expected) {
+      throw error(409, 'BOARD_MISMATCH', 'The selected directory no longer contains this board.')
+    }
+  }
+
+  async function readBoardName() {
+    return validateBoard(JSON.parse(await read(['board.json']))).name
+  }
+
+  async function init(identity = {source:'system',actor:'MKanban'}, {initialName, expectedBoardId} = {}) {
     await requireOwner()
+    await assertBoardId(expectedBoardId)
+    if (expectedBoardId) await readBoardName()
+    if (!await readBoardId()) await seed(identityFile, json({board_id:'board-' + randomUUID()}), false)
     await directory(['tasks'], true)
     await directory(['runtime'], true)
     const templates = await directory(['templates'], true)
     await history.start()
     await history.observe(await auditPaths(), history.head === 0)
-    await history.run(operation(identity,'workspace.init'), async () => {
-      await seed(['board.json'], json(defaultBoard(path.basename(root) || 'Project')))
+    await history.run(operation(identity,initialName ? 'board_create' : 'workspace.init'), async () => {
+      await seed(['board.json'], json(defaultBoard(initialName || path.basename(root) || 'Project')))
       await seed(['agents.json'], json({ agents: [] }))
       const guide = ['AGENTS.md']
       const existing = await optional(guide)
@@ -382,7 +408,7 @@ export async function openStorage(workspace, { initialize = false } = {}) {
     await acquire('init')
     try { await init() } finally { await release() }
   }
-  return { root, base, init, snapshot, history, auditPaths, getOwner, clearDeadOwner, readGuide: () => read(["AGENTS.md"]), acquire, publishRuntime, release, readRuntime, writeTask, deleteTask, writeBoard, writeAgents, writeTemplate, deleteTemplate }
+  return { root, base, init, snapshot, history, auditPaths, getOwner, clearDeadOwner, readBoardId, assertBoardId, readBoardName, readGuide: () => read(["AGENTS.md"]), acquire, publishRuntime, release, readRuntime, writeTask, deleteTask, writeBoard, writeAgents, writeTemplate, deleteTemplate }
 }
 
 export async function readRuntime(workspace) {

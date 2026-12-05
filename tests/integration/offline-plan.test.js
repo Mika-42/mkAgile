@@ -107,7 +107,7 @@ test('one shared MCP connection targets two cold projects without initializing t
   const launcher = await testWorkspace(context)
   const first = await testWorkspace(context),
     second = await testWorkspace(context)
-  const agent = await connectAgent(launcher.workspace)
+  const agent = await connectAgent(launcher.workspace, 'Shared host', {global:true})
   try {
     await agent.client.listResources()
     await agent.client.readResource({ uri: 'mkanban://workspace/guide' })

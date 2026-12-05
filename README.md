@@ -1,6 +1,6 @@
 # MKanban
 
-MKanban keeps a Kanban board and its change history in your project. An agent can turn a brief into a board, reserve work and edit tasks over local MCP, with the browser closed and without an internet connection. Open the interface at any time to see the same tasks, follow live changes and review who changed each property.
+MKanban keeps named Kanban boards and their history in local Markdown and JSON files. An agent can find a board by name and turn a brief into tasks with its browser closed and its network offline. Open the board to watch changes live or review who changed each property.
 
 ## Install and run
 
@@ -12,27 +12,30 @@ npm run build
 npm link
 ```
 
-For DeepSeek Harness, install the planning skill once. Keep the existing stdio connection configured with command `mkanban` and argument `mcp`.
+For DeepSeek Harness, configure one stdio connection with command `mkanban` and argument `mcp`. The host starts it from any directory. Install the planning skill, or run the same command to update a previously bundled copy.
 
 ```sh
 mkanban skill install
 ```
 
-In the project session, enter `/plan-kanban Plan the release from the brief in README.md`. The agent inspects the project and saves tasks, acceptance criteria and dependencies. Its first workspace call initializes the board. The same setup works across projects. See the [MCP guide](docs/mcp.md).
+In a project session, enter `/plan-kanban Plan the release from README.md on the Website board`. The agent finds or creates **Website**, then saves tasks, acceptance criteria and dependencies against its stable board ID. The same connection serves all your boards. [MCP guide and DeepSeek configuration](docs/mcp.md)
 
-To see the board or watch the agent working, run this in the project directory.
+These commands find and open the board from any terminal.
 
 ```sh
-mkanban
+mkanban board list
+mkanban --board "Website"
 ```
 
-The command opens the browser and serves the live interface on 127.0.0.1:7331 by default. Opening it again reuses the running workspace. Closing the server returns MCP to embedded operation. To select another directory or port, use the global options.
+For an existing project with a `.kanban` directory, run `mkanban board register` once inside it. Registration keeps its tasks and history in place. Opening a project with `mkanban` also registers it. New boards created by name live in the user's MKanban data directory.
+
+The browser opens on 127.0.0.1:7331 by default. **Settings → MCP connection** gives the Streamable HTTP URL for that board. For a single URL across all boards, run `mkanban mcp --http` and use `http://127.0.0.1:7332/mcp` while that command is running. Stdio works independently of both listeners. To select another directory or UI port, use the global options.
 
 ```sh
 mkanban --workspace /path/to/project --port 8080 --no-open
 ```
 
-To distribute a local npm archive, run `npm pack` in the source checkout. Install it with `npm install -g ./mkanban-1.2.0.tgz`. The package ships the built interface, fonts and planning skill. After upgrading, reconnect the MCP server in the host and restart any UI process from the previous version once.
+To distribute a local npm archive, run `npm pack` in the source checkout. Install it with `npm install -g ./mkanban-1.3.0.tgz`. The package ships the built interface, fonts and planning skill. After upgrading, run `mkanban skill install`, reconnect MCP in the host and restart any UI or HTTP listener from the previous version.
 
 ## First task
 
@@ -51,7 +54,7 @@ Each task lives at `.kanban/tasks/<id>.md`. Its YAML front matter holds the titl
 
 One process at a time owns coordinated writes. The open UI server accepts them on loopback. With the UI closed, the MCP tool acquires ownership for the duration of the call and operates directly on the same files. Both paths check revisions, dependencies, WIP and reservation limits. Use **History** for the workspace journal or open **Task history** on a card for its property changes. [History and attribution](docs/history.md)
 
-Version the board, agents, tasks, templates, history directory and generated agent guide. The generated .kanban/.gitignore excludes runtime discovery and temporary files. When several Git worktrees share a single board, point participating agents at its canonical directory. Their shared workspace lock arbitrates claims.
+Version the board, its `identity.json`, agents, tasks, templates, history directory and generated agent guide. The generated .kanban/.gitignore excludes runtime discovery and temporary files. Agents working in several Git worktrees can use one registered board ID. Its workspace lock arbitrates claims.
 
 ## Development
 

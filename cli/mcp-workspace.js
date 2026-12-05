@@ -2,23 +2,28 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { openStorage } from '../server/storage.js'
 import { createService } from '../server/service.js'
 import { workspaceClient } from './client.js'
+import { createCatalog } from '../server/catalog.js'
 
 // A GUI owner and a short-lived embedded owner use the same exclusive file.
 // Only discovery is retried. Once dispatched, an operation is never replayed.
-export async function withMcpWorkspace(root, identity, run) {
+export async function withMcpWorkspace(root, identity, run, {catalog = createCatalog(), expectedBoardId, initialName} = {}) {
   const storage = await openStorage(root)
+  await storage.assertBoardId(expectedBoardId)
   const deadline = Date.now() + 15000
   while (true) {
     const owner = await storage.getOwner()
     if (owner && (await storage.clearDeadOwner(owner))) continue
     if (owner?.port) {
-      const remote = await workspaceClient(root, identity)
+      const remote = await workspaceClient(root, identity, expectedBoardId)
       if (await remote.online()) {
         try {
+          await storage.assertBoardId(expectedBoardId)
+          const board = await catalog.remember(storage)
           return await run({
+            board,
             state: remote.state,
             guide: storage.readGuide,
-            callTool: (name, args) => remote.write('mcp/' + name, 'POST', args)
+            callTool: (name, args) => remote.write('mcp/' + name, 'POST', {...args, board_id:board.board_id})
           })
         } catch (issue) {
           if (issue.code === 'NOT_FOUND' && issue.message === 'Unknown API endpoint.') {
@@ -40,12 +45,14 @@ export async function withMcpWorkspace(root, identity, run) {
       }
       if (acquired) {
         try {
-          await storage.init(identity)
+          await storage.init(identity, {expectedBoardId, initialName})
+          const board = await catalog.remember(storage)
           const service = createService(storage)
           return await run({
+            board,
             state: service.state,
             guide: storage.readGuide,
-            callTool: (name, args) => service.callTool(name, args, identity)
+            callTool: (name, args) => service.callTool(name, {...args, board_id:board.board_id}, identity)
           })
         } finally {
           await storage.release()

@@ -2,6 +2,8 @@
 
 All project data lives in .kanban under the canonical workspace. JSON and Markdown are UTF-8. The tasks and templates directories contain Markdown files. Runtime records are process-specific. AGENTS.md describes the workspace protocol. MKanban leaves the root project instructions alone.
 
+`identity.json` contains `board_id`, a persistent `board-<UUID>` assigned when the board is initialized or upgraded. Keep this file with the board when moving it. Its display name lives in `board.json`. The per-user catalog stores pointers to boards separately from their documents and history. Register a moved board with `mkanban board register` in its new directory.
+
 A minimal task file named TASK-example.md:
 
 ```markdown

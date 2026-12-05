@@ -1,10 +1,10 @@
 # Agent workflow
 
-Choose the canonical coordination workspace and the registered agent ID assigned by the supervisor. Keep the same workspace when your implementation is in a different checkout. Reference .kanban/AGENTS.md from the project's root instructions to make that choice discoverable.
+Find the intended board by name or ID with `board_resolve`. Reuse its stable ID when working from another checkout. The project's root instructions can reference the board name, ID or its .kanban/AGENTS.md.
 
-To plan a project with DeepSeek Harness, install the bundled skill once with `mkanban skill install`, then invoke `/plan-kanban` with the brief in the project session. In MCP hosts that support prompts, `plan_project` accepts the same brief. Either route guides the agent through reading relevant files, checking existing tasks and calling `plan_apply`. Reuse stable plan and task keys on retry. The board and dependencies are persisted on the first run, even while the UI is closed.
+To plan a project with DeepSeek Harness, run `mkanban skill install`, then invoke `/plan-kanban` with the brief and a board name. In MCP hosts that support prompts, `plan_project` accepts the same brief. The agent finds the board or creates it with `board_create`, checks existing tasks, and calls `plan_apply` with the returned board_id. Reuse stable plan and task keys on retry. The board and dependencies are persisted on the first run, even while the UI is closed.
 
-For ongoing work over MCP, use `workspace_status`, `agent_list`, `task_list`, `claim_next`, `task_get`, `task_update`, `task_renew` and `task_submit`. Set `as_actor` to a consistent worker name and retain the claim token. Hosts that share connections across projects can pass `project_dir` for each call. Consult `history_list` to trace an operation across tasks. [Tool reference](mcp.md)
+For ongoing work, pass `board_id` on `workspace_status`, `agent_list`, `task_list`, `claim_next`, `task_get`, `task_update`, `task_renew` and `task_submit`. Set `as_actor` to a consistent worker name and retain the claim token. Consult `history_list` with the same board ID to trace an operation across tasks. [Tool reference](mcp.md)
 
 The following CLI workflow uses an open local server.
 

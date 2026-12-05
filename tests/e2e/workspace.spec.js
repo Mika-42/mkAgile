@@ -162,6 +162,8 @@ test('link tasks, drag a scheduled bar and retain the dependent dates',async ({p
 
 test('configure a project, create a template and find its task through search',async ({page,project}) => {
   await page.getByRole('link',{name:'Settings',exact:true}).click()
+  await expect(page.getByLabel('Board MCP URL (Streamable HTTP)')).toHaveValue(new URL('/mcp',page.url()).href)
+  await expect(page.getByLabel('Board ID',{exact:true})).toHaveValue(/^board-[a-f0-9-]{36}$/)
   await page.getByLabel('Project name').fill('Release plan')
   await page.getByRole('button',{name:'Save project'}).click()
   await expect.poll(async () => (await project.state()).board.name).toBe('Release plan')

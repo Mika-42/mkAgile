@@ -1,5 +1,5 @@
 <script setup>
-import { reactive, ref, watch } from 'vue'
+import { onMounted, reactive, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { useWorkspace } from '../store.js'
 import ColumnSettings from '../components/ColumnSettings.vue'
@@ -11,6 +11,12 @@ const route = useRoute()
 const form = reactive({})
 const error = ref('')
 const editing = ref(false)
+const connection = ref(null)
+const connectionError = ref('')
+onMounted(async () => {
+  try { connection.value = await store.connectionInfo() }
+  catch (issue) { connectionError.value = issue.message }
+})
 watch(() => store.board, board => {
   if (!editing.value && board) Object.assign(form, {
     name:board.name, description:board.description ?? '', default_claim_minutes:board.default_claim_minutes ?? 60
@@ -37,6 +43,13 @@ async function save() {
       </form>
     </section>
     <ColumnSettings :focus-id="route.query.column"/><TemplateSettings/>
+    <section class="panel"><header class="panel-head"><h2>MCP connection</h2></header>
+      <div v-if="connection" class="panel-body fields">
+        <label class="field">Board MCP URL (Streamable HTTP)<input readonly :value="connection.mcp_url" @focus="$event.target.select()"></label>
+        <label class="field">Board ID<input readonly :value="connection.board_id" @focus="$event.target.select()"></label>
+      </div>
+      <p v-if="connectionError" class="error" role="alert">{{connectionError}}</p>
+    </section>
     <section class="panel"><header class="panel-head"><h2>Preferences</h2></header>
       <div class="panel-body fields"><label class="field">Your name in activity history
         <input :value="store.actor" maxlength="150" placeholder="Local user" @change="store.setActor($event.target.value)">

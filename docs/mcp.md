@@ -1,6 +1,6 @@
 # MKanban MCP interface
 
-Install MKanban and configure the host to launch `mkanban mcp` over stdio. The first workspace call initializes the project. Every tool works with the UI closed. Here is a configuration for hosts using the mcpServers format.
+Configure one global connection for all boards. With stdio, the host launches `mkanban mcp` on demand. Discovery, creation, and task operations work offline with the UI closed. Hosts using the mcpServers format accept the following configuration.
 
 ```json
 {
@@ -27,13 +27,32 @@ Keep an existing stdio entry, or configure the MCP client plugin in your profile
     args: [mcp]
 ```
 
-Run `mkanban skill install` once. It places the bundled skill under the Harness user's skills directory (`$DSH_HOME/skills`, default `~/.dsh/skills`). Open a project session and enter `/plan-kanban Plan the feature described in SPEC.md`. The host agent reads the brief, breaks it into tasks and calls the namespaced `mcp__mkanban__plan_apply` tool. The filesystem skill works with hosts that expose MCP tools without prompt templates. [Harness skill discovery](https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/skill/skill-filesystem/README.md) · [Harness MCP client](https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/mcp/mcp-client/README.md)
+For a URL-based connection, run `mkanban mcp --http` and keep it running. Use the following entry in your Harness profile.
 
-### Project selection and availability
+```yaml
+- id: mcp-mkanban
+  name: '@deepseek-ai/dsh-mcp-client'
+  config:
+    serverName: mkanban
+    transport: streamable-http
+    url: http://127.0.0.1:7332/mcp
+```
 
-The adapter checks the host's roots on every call. A single advertised local root selects that project. With several roots, the agent can pass a matching absolute `project_dir` for that tool call. Hosts with no roots use the launch directory by default. For a long-lived host shared across projects, the planning skill obtains the current project directory from its session and supplies `project_dir` on each call. There is no mutable “current project” shared between agents. An explicitly configured `--workspace PATH` pins the connection.
+The global listener works with every board and with the UI closed. An open UI also serves a board-specific URL under **Settings → MCP connection**, usually `http://127.0.0.1:7331/mcp`. Paste the full URL including `/mcp`. The root of the UI serves the web page. A loopback URL reaches the machine and network namespace running the Harness MCP client. For a container or a remote Harness, run MKanban alongside the client or provide a loopback port forward to it.
 
-Call `workspace_status` to see the selected path and mode. Mode `embedded` means MCP holds the workspace lock during the operation and reads or writes local files directly. Mode `server` means the open UI owns the lock and the adapter calls the same service on loopback. Both paths enforce the same domain rules and record the actor and session. The `online` flag reports UI server availability. Resources use the advertised root, pinned or launch directory, and tools additionally support per-call project selection. Only trusted local clients should connect.
+Run `mkanban skill install` to install or update the bundled skill under `$DSH_HOME/skills` (default `~/.dsh/skills`). Reconnect the host after upgrading. Enter `/plan-kanban Plan the feature in SPEC.md on the Website board`. The agent finds or creates the board and calls `mcp__mkanban__plan_apply` with its ID. [Harness skill discovery](https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/skill/skill-filesystem/README.md) · [Harness MCP client](https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/mcp/mcp-client/README.md)
+
+### Selecting a board
+
+1. Call `board_resolve({"reference":"Website"})` for an exact name or ID, or `board_list({"query":"web"})` to search. For a new named board, call `board_create({"name":"Website"})`. Each result includes `board_id`, `name`, `workspace` and `available`.
+2. Keep the returned `board_id`. Send it on every workspace call. For example, call `workspace_status` with that ID, then `task_list` or `plan_apply` with the same ID. Concurrent agents can use different boards on the same connection. Changing a board's display name preserves its ID.
+3. Use `mkanban --board "Website"` to open the live view from any directory. To work with an existing project board, register it in place once with `mkanban board register`. Register it again from its new directory if it moves.
+
+Global MCP never uses the launcher directory to select a board. An unscoped write returns `BOARD_REQUIRED`. For compatibility, stdio accepts an explicit absolute `project_dir`. If the host declares roots, that directory must match one of them. A single advertised root containing a board permits reads including `workspace_status`, which returns its ID. Use the ID for writes. An explicitly configured `--workspace PATH`, `--board NAME` or UI MCP URL pins the whole connection. The pinned connection lists just that board and accepts workspace calls without a selector.
+
+`workspace_status` reports the ID, workspace, selection method and mode. In `embedded` mode MKanban holds the workspace lock for the call and operates on local files. In `server` mode the UI owner executes the same operation and immediately notifies the browser. Both modes enforce revisions and reservations and record the actor and session. The `online` field reports UI server availability.
+
+If a name matches several boards, `BOARD_AMBIGUOUS` returns the candidates. Select by ID. If multiple registered working copies carry the same ID, pin the intended checkout. An unavailable board returns `BOARD_UNAVAILABLE` and retains its registration. Only trusted local clients should connect.
 
 ## Tools
 
@@ -41,6 +60,7 @@ Inspect tools/list for the exact required fields, types and allowed values. Tool
 
 | Tools | Use |
 | --- | --- |
+| board_list, board_resolve, board_create | Search the local catalog, resolve an exact name or ID, or create a named centrally stored board. Creation is available on global connections. |
 | workspace_status, board_update | Inspect configuration, counts, connectivity and diagnostics. Change project name, description, lease duration or ordered column IDs. |
 | plan_apply | Create a persisted plan of up to 200 tasks per call, with stable keys and prerequisites. Retry or extend a plan using the same plan_id. |
 | history_list | Query changes or include read-only tool calls and failed attempts using calls=true. Filter by entity, source, actor and cursor. |
@@ -56,8 +76,8 @@ Inspect tools/list for the exact required fields, types and allowed values. Tool
 
 ## Example conversation with tools
 
-1. Call workspace_status and check the returned project path. Both modes support the following operations.
-2. Call claim_next with `{"agent":"writer"}`. Keep the returned id, token and expires_at. A task assigned to a different worker cannot be claimed.
+1. Resolve the requested board by name. Include its returned board_id in each call below. Call workspace_status to verify its name and mode.
+2. Call claim_next with the board_id and `agent` set to `writer`. Keep the returned id, token and expires_at. A task assigned to a different worker cannot be claimed.
 3. Read task_get with that id. Change the task body with task_update using id, revision, body, agent and token. Supply the entire replacement Markdown body. Other fields can be omitted. To remove an assignment or schedule date, set that field to null.
 4. Call task_submit with id, token, notes and test_results. The supervisor reads the task and decides whether to approve or reject it.
 
@@ -65,10 +85,11 @@ Tools return a structuredContent object and its JSON text representation. Operat
 
 ### Planning example
 
-An agent can send this input to `plan_apply` in a new project.
+An agent can send this input to `plan_apply` after substituting its real board ID.
 
 ```json
 {
+  "board_id": "board-4b383313-2764-4d18-bcd9-430febd73f6d",
   "plan_id": "release",
   "as_actor": "release-planner",
   "tasks": [
@@ -82,6 +103,6 @@ The result maps each key to a real task ID and reports created and existing coun
 
 ## Resources and prompts
 
-The URI prefix is mkanban://workspace/. Fixed resources are board, agents, templates, dependencies, diagnostics (JSON) and guide (the actual workspace AGENTS.md as Markdown). Resource templates tasks/{id}, agents/{id} and templates/{id} return individual JSON records. Use resources/list or resources/templates/list for discovery. Task details include the body, revision, derived flags and redacted claim. Read again for current data.
+Read `mkanban://boards` for catalog discovery. With a pinned workspace or a single declared local board root, `mkanban://workspace/` exposes board, agents, templates, dependencies, diagnostics (JSON) and guide (the workspace AGENTS.md). Resource templates tasks/{id}, agents/{id} and templates/{id} return individual JSON records. On a shared global connection, tools such as `task_get` accept an explicit board_id. Task details include the body, revision, derived flags and redacted claim.
 
 Hosts that support MCP prompts can invoke `plan_project` with a `brief`, or `work_on_task` with a registered `agent` ID. The host executes the workflow returned by the prompt. `mkanban skill` prints the bundled planning instructions for other skill loaders. Use `as_actor` for a stable worker name across tool calls. See [history and attribution](history.md).
