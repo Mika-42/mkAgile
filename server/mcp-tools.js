@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { entityTarget } from './activity.js'
+import { recordIdPattern, recordStatuses } from '../shared/records.js'
 
 export const id = z
   .string()
@@ -9,7 +10,7 @@ const text = z.string().min(1)
 const revision = z
   .string()
   .regex(/^[a-f0-9]{64}$/)
-  .describe('SHA-256 revision from the task version you read')
+  .describe('SHA-256 revision from the version you read')
 const token = text.describe('Reservation token returned by the successful claim')
 const color = z.string().regex(/^#[0-9a-f]{6}$/i)
 const kind = z.enum(['pending', 'active', 'blocked', 'review', 'completed', 'cancelled'])
@@ -104,6 +105,7 @@ tool(
       board: s.board,
       tasks: s.tasks.length,
       agents: s.agents.length,
+      records: s.records.length,
       diagnostics: s.diagnostics
     }
   },
@@ -128,6 +130,36 @@ for (const [collection, singular] of [
     { readOnly: true, target: (args) => entityTarget(collection, args?.id) }
   )
 }
+const recordId = z.string().regex(recordIdPattern).describe('Board-local decision ID such as ADR-0001')
+const recordFields = {
+  title: text,
+  status: z.enum(recordStatuses).optional().describe('Defaults to pending on creation'),
+  rationale: text.describe('Reason for the current status. Supply a reason whenever the status changes.'),
+  dependencies: z.array(recordId).optional().describe('Complete list of prerequisite decisions on this board'),
+  body: z.string().optional().describe('Markdown decision notes, such as context, alternatives and consequences')
+}
+tool('record_list', 'Search the decision journal by ID, title, rationale or notes. Returns summaries in descending ADR number order.', {
+  query: text.optional(), status: z.enum(recordStatuses).optional(),
+  offset: z.number().int().nonnegative().default(0), limit: z.number().int().min(1).max(200).default(50)
+}, async (p, {query, status, offset, limit}) => {
+  const term = query?.toLowerCase()
+  const records = (await p.state()).records.filter(adr => (!status || adr.status === status) &&
+    (!term || [adr.id, adr.title, adr.rationale, adr.body].some(value => value.toLowerCase().includes(term))))
+  return {total: records.length, records: records.slice(offset, offset + limit).map(
+    ({id, title, status, rationale, dependencies, dependents, revision}) =>
+      ({id, title, status, rationale, dependencies, dependents, revision}))}
+}, {readOnly:true})
+tool('record_get', 'Read an ADR, its Markdown notes, status rationale, prerequisites, dependents and revision.', {
+  id:recordId
+}, async (p,args) => find((await p.state()).records, args.id), {
+  readOnly:true, target:args => entityTarget('records',args?.id)
+})
+mutation('record_create', 'Create an ADR and allocate its permanent number. Supply the decision title and status rationale.',
+  'records', 'create', recordFields)
+mutation('record_update', 'Update an ADR using its last-read revision. Include rationale when changing status.',
+  'records', 'update', {...recordFields, title:text.optional(), rationale:recordFields.rationale.optional(), id:recordId, revision})
+mutation('record_delete', 'Delete an unreferenced ADR using its revision. Its history and number are retained.',
+  'records', 'delete', {id:recordId, revision})
 tool(
   'dependencies_get',
   'Inspect prerequisites, dependents and warnings for a task, or the entire graph.',
@@ -310,7 +342,7 @@ tool(
   'history_list',
   'Inspect chronological workspace activity. Returns newest entries first, field-level before/after changes and a pagination cursor. Set calls to include reads, failures and no-ops.',
   {
-    type: z.enum(['task', 'board', 'column', 'agent', 'template', 'file']).optional(),
+    type: z.enum(['task', 'board', 'column', 'agent', 'template', 'record', 'file']).optional(),
     entity_id: id.optional(),
     source: z.enum(['mcp', 'cli', 'web', 'api', 'external', 'system', 'import']).optional(),
     actor: text.optional().describe('Filter by actor name'),

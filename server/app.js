@@ -86,7 +86,7 @@ export function createApp({storage, service, events, mcp}) {
     find(s.agents, req.params.id)
     return {tasks: s.tasks.filter(t => t.assignee === req.params.id)}
   })
-  for (const resource of ['tasks', 'agents', 'templates']) {
+  for (const resource of ['tasks', 'agents', 'templates', 'records']) {
     if (resource !== 'tasks') read(resource, s => ({[resource]: s[resource]}))
     read(resource + '/:id', (s, req) => find(s[resource], req.params.id))
   }
@@ -101,7 +101,7 @@ export function createApp({storage, service, events, mcp}) {
   }
   mutation('patch', 'board', 'board', 'update')
   mutation('post', 'tasks/claim-next', 'tasks', 'claim-next')
-  for (const resource of ['tasks', 'agents', 'templates', 'columns']) {
+  for (const resource of ['tasks', 'agents', 'templates', 'columns', 'records']) {
     const route = resource === 'columns' ? 'board/columns' : resource
     mutation('post', route, resource, 'create')
     mutation('patch', route + '/:id', resource, 'update')
@@ -112,7 +112,7 @@ export function createApp({storage, service, events, mcp}) {
   }
   app.use('/api', (_req, _res, next) => next(fail(404, 'NOT_FOUND', 'Unknown API endpoint.')))
   app.use(express.static(dist, {index: 'index.html', dotfiles: 'deny'}))
-  app.get(/^\/(?:overview|kanban|board|gantt|agents|tasks|history|settings)?\/?$/, (_req, res) =>
+  app.get(/^\/(?:overview|kanban|board|gantt|agents|tasks|records|history|settings)?\/?$/, (_req, res) =>
     res.sendFile('index.html', {root: dist}))
   app.use((error, _req, res, next) => {
     if (res.headersSent) return next(error)

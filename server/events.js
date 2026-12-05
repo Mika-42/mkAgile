@@ -14,8 +14,8 @@ export async function watchWorkspace(root, observe) {
   let closed = false
   function relevant(file) {
     const parts = path.relative(directory, file).split(path.sep)
-    if (parts.length === 1) return ['', 'board.json', 'agents.json', 'tasks', 'templates'].includes(parts[0])
-    return parts.length === 2 && ['tasks', 'templates'].includes(parts[0]) &&
+    if (parts.length === 1) return ['', 'board.json', 'agents.json', 'tasks', 'templates', 'records'].includes(parts[0])
+    return parts.length === 2 && ['tasks', 'templates', 'records'].includes(parts[0]) &&
       !parts[1].startsWith('.') && parts[1].endsWith('.md')
   }
   const watcher = chokidar.watch(directory, {

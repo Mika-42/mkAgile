@@ -23,7 +23,7 @@ export function operation(identity, name, target) {
 }
 
 export function entityTarget(resource, id) {
-  const names = { tasks: 'task', columns: 'column', agents: 'agent', templates: 'template', board: 'board' }
+  const names = { tasks: 'task', columns: 'column', agents: 'agent', templates: 'template', records: 'record', board: 'board' }
   if (resource === 'board') return { type: 'board', id: 'board' }
   if (names[resource] && typeof id === 'string' && /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(id)) {
     return { type: names[resource], id }

@@ -7,7 +7,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { createHistory } from './history.js'
 import { operation } from './activity.js'
 import {
-  error, parseMarkdown, revision, serializeMarkdown, validateAgents, validateBoard, validateId, validateTask
+  error, parseMarkdown, revision, serializeMarkdown, validateAgents, validateBoard, validateId, validateRecord, validateTask
 } from './filesystem/metadata.js'
 import { agentInstructions, defaultBoard, defaultTemplates, previousGuideRevisions } from './filesystem/defaults.js'
 
@@ -155,7 +155,7 @@ export async function openStorage(workspace, { initialize = false } = {}) {
 
   async function auditPaths() {
     const paths = ['board.json','agents.json',...history.trackedFiles()]
-    for (const folder of ['tasks','templates']) {
+    for (const folder of ['tasks','templates','records']) {
       let files
       try { files=await fs.readdir((await directory([folder])).target) }
       catch (issue) {
@@ -305,6 +305,7 @@ export async function openStorage(workspace, { initialize = false } = {}) {
     let names
     try { names = await fs.readdir((await directory([folder])).target) }
     catch (issue) {
+      if (folder === 'records' && issue.code === 'ENOENT') return entries
       diagnostics.push({ file: folder, message: describeIssue(issue) })
       return entries
     }
@@ -316,8 +317,10 @@ export async function openStorage(workspace, { initialize = false } = {}) {
         const { metadata, body } = parseMarkdown(source, folder === 'templates')
         if (folder === 'templates') entries.push({ id, metadata, body })
         else {
-          validateTask(metadata)
-          if (metadata.id !== id) throw error(422, 'ID_MISMATCH', 'Task identifier and filename differ.')
+          if (folder === 'records') validateRecord(metadata)
+          else validateTask(metadata)
+          const label = folder === 'records' ? 'Decision' : 'Task'
+          if (metadata.id !== id) throw error(422, 'ID_MISMATCH', label + ' identifier and filename differ.')
           if ('body' in metadata || 'revision' in metadata) throw error(422, 'RESERVED_METADATA', 'body and revision are reserved transport fields.')
           entries.push({ ...metadata, body, revision: revision(source) })
         }
@@ -335,46 +338,54 @@ export async function openStorage(workspace, { initialize = false } = {}) {
         return fallback
       }
     }
-    const [board, agents, tasks, templates] = await Promise.all([
+    const [board, agents, tasks, templates, records] = await Promise.all([
       config('board.json', validateBoard, null),
       config('agents.json', data => validateAgents(data?.agents), []),
-      documentList('tasks', diagnostics), documentList('templates', diagnostics)
+      documentList('tasks', diagnostics), documentList('templates', diagnostics), documentList('records', diagnostics)
     ])
-    return { board, agents, tasks, templates, diagnostics }
+    return { board, agents, tasks, templates, records, diagnostics }
   }
 
   async function checkRevision(parts, expected, allowAbsent) {
     if (allowAbsent && expected === null) return
+    const kind = parts[0] === 'records' ? 'decision' : 'task'
     if (typeof expected !== 'string' || !/^[a-f\d]{64}$/.test(expected)) {
-      throw error(409, 'REVISION_REQUIRED', 'Supply the revision returned when the task was read.')
+      throw error(409, 'REVISION_REQUIRED', 'Supply the revision returned when the ' + kind + ' was read.')
     }
     let source
     try { source = await read(parts) }
     catch (issue) {
-      if (issue.code === 'ENOENT') throw error(409, 'REVISION_CONFLICT', 'The task was deleted since it was read.')
+      if (issue.code === 'ENOENT') throw error(409, 'REVISION_CONFLICT', 'The ' + kind + ' was deleted since it was read.')
       throw issue
     }
-    if (revision(source) !== expected) throw error(409, 'REVISION_CONFLICT', 'Task changed since it was read. Reload before updating.')
+    if (revision(source) !== expected) throw error(409, 'REVISION_CONFLICT', (kind === 'task' ? 'Task' : 'Decision') + ' changed since it was read. Reload before updating.')
   }
 
-  async function writeTask(task, expectedRevision) {
-    const { body, revision: previous, ...metadata } = task
-    validateTask(metadata)
-    const parts = markdownPath('tasks', metadata.id)
+  async function writeDocument(folder, document, expectedRevision) {
+    const { body, revision: previous, ...metadata } = document
+    if (folder === 'records') {
+      validateRecord(metadata)
+      await requireOwner()
+      await directory(['records'], true)
+    } else validateTask(metadata)
+    const parts = markdownPath(folder, metadata.id)
     const source = serializeMarkdown(metadata, body)
     try {
       await persist(parts, source, { create: expectedRevision === null, check: async () => {
         await checkRevision(parts, expectedRevision, true)
       } })
     } catch (issue) {
-      if (issue.code === 'EEXIST') throw error(409, 'TASK_EXISTS', 'Task identifier already exists.')
+      if (issue.code === 'EEXIST') {
+        if (folder === 'records') throw error(409, 'RECORD_EXISTS', 'Decision identifier already exists.')
+        throw error(409, 'TASK_EXISTS', 'Task identifier already exists.')
+      }
       throw issue
     }
     return { ...metadata, body, revision: revision(source) }
   }
 
-  async function deleteTask(id, expectedRevision) {
-    const parts = markdownPath('tasks', id)
+  async function deleteDocument(folder, id, expectedRevision) {
+    const parts = markdownPath(folder, id)
     await persist(parts, null, {check:() => checkRevision(parts, expectedRevision, false)})
   }
 
@@ -408,7 +419,12 @@ export async function openStorage(workspace, { initialize = false } = {}) {
     await acquire('init')
     try { await init() } finally { await release() }
   }
-  return { root, base, init, snapshot, history, auditPaths, getOwner, clearDeadOwner, readBoardId, assertBoardId, readBoardName, readGuide: () => read(["AGENTS.md"]), acquire, publishRuntime, release, readRuntime, writeTask, deleteTask, writeBoard, writeAgents, writeTemplate, deleteTemplate }
+  return { root, base, init, snapshot, history, auditPaths, getOwner, clearDeadOwner, readBoardId, assertBoardId, readBoardName, readGuide: () => read(["AGENTS.md"]), acquire, publishRuntime, release, readRuntime,
+    writeTask: (task, expected) => writeDocument('tasks', task, expected),
+    deleteTask: (id, expected) => deleteDocument('tasks', id, expected),
+    writeRecord: (adr, expected) => writeDocument('records', adr, expected),
+    deleteRecord: (id, expected) => deleteDocument('records', id, expected),
+    writeBoard, writeAgents, writeTemplate, deleteTemplate }
 }
 
 export async function readRuntime(workspace) {

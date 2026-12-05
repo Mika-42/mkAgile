@@ -1,6 +1,6 @@
 {
   "name": "mkanban",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "description": "A local, file-based Kanban and Gantt workspace for coordinating humans and coding agents.",
   "type": "module",
   "license": "UNLICENSED",

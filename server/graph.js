@@ -1,4 +1,4 @@
-// Dependency edges point from a task to its prerequisites.
+// Task and decision graphs both point from an item to its prerequisites.
 export function dependencyGraph(tasks) {
   const byId = new Map(tasks.map(task => [task.id, task]))
   const dependents = new Map(tasks.map(task => [task.id, []]))
@@ -151,7 +151,17 @@ export function describeState(raw, workspace, agentId, now = Date.now()) {
     return { ...publicTask(task), available, blocked, expired: Boolean(task.claim && Date.parse(task.claim.expires_at) <= now),
       progress, criteria, dependents: dependents.get(task.id), warnings: messages }
   })
-  return { ...raw, workspace, tasks, diagnostics }
+  const journal = raw.records ?? []
+  const links = dependencyGraph(journal)
+  const records = journal.map(adr => {
+    const file = 'records/' + adr.id + '.md'
+    if (links.cycles.has(adr.id)) diagnostics.push({file, message:'Decision dependency cycle.'})
+    for (const id of adr.dependencies) {
+      if (!links.byId.has(id)) diagnostics.push({file, message:'Missing decision ' + id + '.'})
+    }
+    return {...adr, dependents:links.dependents.get(adr.id)}
+  }).sort((a,b) => b.id.length - a.id.length || b.id.localeCompare(a.id))
+  return { ...raw, workspace, tasks, records, diagnostics }
 }
 
 export function comparePosition(left, right) {

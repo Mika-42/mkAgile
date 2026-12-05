@@ -32,7 +32,8 @@ export function defaultTemplates() {
 export const previousGuideRevisions = new Set([
   '63b8efedbd57970401f611e5b245594fb40cbfa2e61ac4b13cea5c0405eee202',
   '026dec0bc010ae77bb772e2b267054663c108506148f02c5364a074b7d8a540d',
-  '99422890557ccb8865d07ac0551701d09bfe4366be1339770152594af6314742'
+  '99422890557ccb8865d07ac0551701d09bfe4366be1339770152594af6314742',
+  '8ed7744857e1c92c571a7e60620a6d5bc99e628e4c8877fbfdbbe974e492f5ca'
 ])
 
 export const agentInstructions = `# Working with MKanban
@@ -68,6 +69,12 @@ its guide at mkanban://workspace/guide.
 Provide your stable name as as_actor. Use /plan-kanban to turn a brief into
 tasks with acceptance criteria and dependencies. Use plan_apply with stable
 plan and task keys for retries. Use history_list to inspect changes.
+
+Use record_list and record_get to consult architecture decisions. Use
+record_create for a new ADR and record_update with its last-read revision
+to edit it. Explain each status change with a rationale. Link prerequisites
+by their ADR IDs. Query history_list with type "record" and the ADR ID to
+see who changed the decision and why.
 
 ## Claim, implement and review
 
