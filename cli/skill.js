@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url'
 export const skillPath = fileURLToPath(new URL('../skills/plan-kanban/SKILL.md', import.meta.url))
 const previousBundledSkills = new Set([
   'ea15d9abdd3ed7868d22a5cb69677b33542de4563246152919ce32c659546b46',
+  '3fb45b1e9647309ebde6731bca107f128f0f7c6ba8b6715d532dcffb3225144f',
   '5d3cabe1f6f9fe19fca02a52e8322f5065a00422063c5fde3f5bf1676f492325'
 ])
 

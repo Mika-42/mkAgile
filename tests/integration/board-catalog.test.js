@@ -117,6 +117,10 @@ test('global HTTP and the board-specific UI URL negotiate MCP and enforce their 
     expect((await global.client.listTools()).tools.some((tool) => tool.name === 'board_create')).toBe(true)
     expect((await global.ok('board_list')).boards.map((board) => board.name)).toEqual(['First', 'Second'])
     expect((await pinned.ok('board_list')).boards.map((board) => board.board_id)).toEqual([a.board_id])
+    expect((await pinned.client.listTools()).tools.some(tool => tool.name === 'project_list')).toBe(false)
+    const group = await global.ok('project_create',{name:'HTTP group'})
+    await global.ok('board_set_project',{board_id:b.board_id,project_id:group.project_id})
+    expect((await global.ok('board_list',{project_id:group.project_id})).boards.map(x => x.board_id)).toEqual([b.board_id])
     expect(
       (await pinned.call('task_create', { board_id: b.board_id, title: 'Must refuse' })).structuredContent
         .error.code

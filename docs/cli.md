@@ -5,6 +5,7 @@ Use `--board NAME` or `--board ID` to open a registered board from any directory
 | Command | Purpose |
 | --- | --- |
 | mkanban [serve] [--port PORT] [--no-open] | Initialize and start the loopback server |
+| projects [--port PORT] [--no-open] | Open the project library from any directory. Reuses a compatible MKanban listener on the selected port and leaves the launch directory untouched. |
 | init | Initialize missing workspace files |
 | board list [query] | List registered boards, with names, IDs, locations and availability |
 | board create NAME | Reuse an existing named board or create one in central storage |

@@ -61,6 +61,9 @@ Inspect tools/list for the exact required fields, types and allowed values. Tool
 | Tools | Use |
 | --- | --- |
 | board_list, board_resolve, board_create | Search the local catalog, resolve an exact name or ID, or create a named centrally stored board. Creation is available on global connections. |
+| project_list, project_create, project_update, project_delete | On a global connection, list the library, create or rename a project, or delete its grouping. Deleting a project keeps its boards. |
+| board_set_project, board_archive, board_restore | On a global connection, move a board by project_id (null ungroups it), or archive and restore its catalog entry. |
+| project_history | Read catalog activity and before/after values using before/limit pagination. Board history continues to cover changes to a board’s name and content. |
 | workspace_status, board_update | Inspect configuration, counts, connectivity and diagnostics. Change project name, description, lease duration or ordered column IDs. |
 | plan_apply | Create a persisted plan of up to 200 tasks per call, with stable keys and prerequisites. Retry or extend a plan using the same plan_id. |
 | record_section_list, record_section_create, record_section_update, record_section_delete | Discover section IDs, statuses and counts. Add a prefix, rename a section, or remove an empty custom section. |
@@ -80,6 +83,8 @@ Inspect tools/list for the exact required fields, types and allowed values. Tool
 | task_approve, task_reject, task_recover, task_resolve | Supervisor workflow for review, feedback, expired leases and blockers. |
 | agent_list, agent_get, agent_create, agent_update, agent_delete | Manage worker identities, skills, colors and concurrent reservation limits. |
 | template_list, template_get, template_create, template_update, template_delete | Manage Markdown bodies and metadata defaults. |
+
+On the global connection, `board_create`, `board_list` and `board_resolve` accept an optional `project_id`. Each project can have its own board named Planning. Use `project_list` to discover project IDs and the returned `board_id` for operations on a board. Archives retain their files and are listed in `project_list`. Restore one before addressing it through the global catalog. Board-pinned MCP connections remain scoped to their board.
 
 ## Example conversation with tools
 

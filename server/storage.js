@@ -192,11 +192,14 @@ export async function openStorage(workspace, { initialize = false } = {}) {
     return validateBoard(JSON.parse(await read(['board.json']))).name
   }
 
-  async function init(identity = {source:'system',actor:'MKanban'}, {initialName, expectedBoardId} = {}) {
+  async function init(identity = {source:'system',actor:'MKanban'}, {initialName, expectedBoardId, initialBoardId} = {}) {
     await requireOwner()
     await assertBoardId(expectedBoardId)
     if (expectedBoardId) await readBoardName()
-    if (!await readBoardId()) await seed(identityFile, json({board_id:'board-' + randomUUID()}), false)
+    const existingId = await readBoardId()
+    if (initialBoardId && (!isBoardId(initialBoardId) || existingId && existingId !== initialBoardId))
+      throw error(409,'BOARD_MISMATCH','This location belongs to another board.')
+    if (!existingId) await seed(identityFile, json({board_id:initialBoardId ?? 'board-' + randomUUID()}), false)
     await directory(['tasks'], true)
     await directory(['runtime'], true)
     const templates = await directory(['templates'], true)

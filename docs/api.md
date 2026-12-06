@@ -4,6 +4,13 @@ Use the local UI server's /api prefix and application/json request bodies. A sin
 
 | Method | Path under /api | Body or result |
 | --- | --- | --- |
+| GET | /library | All projects and registered boards, including ungrouped, archived and unavailable boards |
+| GET | /library/history | Catalog changes with actor, timestamp and before/after fields. Accepts limit and before. |
+| POST | /library/projects | Create a project using its name |
+| PATCH, DELETE | /library/projects/:id | Rename a project or delete its grouping and retain its boards |
+| POST | /library/boards | Find or create a board with name and project_id. Use null for an ungrouped board. |
+| PATCH | /library/boards/:id | Set name, or supply project_id or archived to change the board’s placement |
+| GET, POST, PATCH, DELETE | /b/:boardId/… | Access the selected board’s ordinary REST routes and events through the library origin |
 | GET | /workspace, /workspace/diagnostics, /state | Workspace path, board_id and mcp_url, diagnostics list, or full derived snapshot respectively |
 | GET, PATCH | /board | Board configuration. Patch name, description, default_claim_minutes or ordered columns |
 | GET, POST | /board/columns | Ordered columns or create a column. The server generates an ID when omitted. |

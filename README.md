@@ -37,6 +37,20 @@ mkanban --workspace /path/to/project --port 8080 --no-open
 
 To distribute a local npm archive, run `npm pack` in the source checkout. Install it with `npm install -g ./mkanban-1.5.0.tgz`. The package ships the built interface, fonts and planning skill. After upgrading, run `mkanban skill install`, reconnect MCP in the host and restart any UI or HTTP listener from the previous version. Use version 1.5 or later for boards opened with this version, whose journal includes the workspace guide.
 
+## Projects and boards
+
+Open **Projects** in the sidebar of any board, or start the library from any directory.
+
+```sh
+mkanban projects
+```
+
+Choose **New project**, then **+ Board** in its section. A project can contain multiple boards. Boards registered in earlier versions appear under **Ungrouped boards**. Click a board to open its Kanban in the same browser tab. MKanban connects to the current board server or starts it locally on demand.
+
+Use the menu beside a project to rename or delete it. Deleting a project returns its active boards to **Ungrouped boards** and keeps their contents and history. Each board has a menu to rename it, move it between projects or archive it. Restore archived boards at the bottom of the library. **Project activity** shows changes to grouping, project names and archive state. Renaming a board also appears in its own **History**.
+
+![Five Kanban boards grouped into two projects in the MKanban library](docs/images/project-library.png)
+
 ## First task
 
 1. Open **Agents**, register a worker, and note its immutable ID. Skills describe the worker for humans.

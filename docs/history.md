@@ -6,6 +6,8 @@ The journal covers task creation, Markdown and metadata edits, moves and reorder
 
 In **Records**, each ADR’s **Decision history** shows the author, time and field changes, including previous and current statuses, rationales, dependencies and Markdown. Other sections show **Document history**. Changes to the workspace guide appear under entity `guide`, ID `AGENTS`. Use entity `section` and its prefix for changes to a section, or `record` and a document ID to find deleted records. **Progress** reconstructs the board’s daily scope and completed work from the same file versions. The same filters work through MCP, REST and the CLI.
 
+The **Projects** page includes **Project activity** for project creation, renaming, deletion and board organization. These entries are stored in the per-user catalog under `projects/` in `MKANBAN_HOME`. Read the same changes through `project_history` on global MCP or `GET /api/library/history`. Moving a board between projects preserves its board ID, Markdown location and board-specific journal.
+
 ## Attribution
 
 | Source | Recorded identity |

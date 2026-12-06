@@ -3,19 +3,24 @@ import { mkdir, readFile, readdir, realpath, rename, unlink, writeFile } from 'n
 import { homedir } from 'node:os'
 import { basename, isAbsolute, join } from 'node:path'
 import { error } from './filesystem/metadata.js'
+import { projectDirectory } from './project-directory.js'
 import { isBoardId, openStorage } from './storage.js'
 
 const digest = (value) => createHash('sha256').update(value).digest('hex')
 export const normalizeBoardName = (value) => value.trim().normalize('NFKC').toLowerCase()
 
-export function boardName(value) {
+export function boardName(value, kind = 'board') {
   if (
     typeof value !== 'string' ||
     !value.trim() ||
     value.trim().length > 150 ||
     /[\u0000-\u001f\u007f]/u.test(value)
   ) {
-    throw error(422, 'INVALID_BOARD_NAME', 'Choose a printable board name of 1 to 150 characters.')
+    throw error(
+      422,
+      kind === 'project' ? 'INVALID_PROJECT_NAME' : 'INVALID_BOARD_NAME',
+      'Choose a printable ' + kind + ' name of 1 to 150 characters.'
+    )
   }
   return value.trim()
 }
@@ -35,6 +40,9 @@ export function createCatalog(directory) {
       throw error(422, 'UNSAFE_PATH', 'Unexpected catalog directory redirection.')
     return target
   }
+
+  const directoryState = projectDirectory(subdirectory)
+  const catalogId = digest(home)
 
   // Independent processes publish one complete pointer per canonical location.
   // Registering two boards concurrently never rewrites a shared index.
@@ -68,7 +76,7 @@ export function createCatalog(directory) {
         })
       }
     }
-    return { ...entry, available: true }
+    return placement(await directoryState.read(), { ...entry, available: true })
   }
 
   async function inspect(entries, file) {
@@ -109,7 +117,7 @@ export function createCatalog(directory) {
     return { ...entry, available: false }
   }
 
-  async function list(query = '', onlyId) {
+  async function registered(onlyId) {
     let entries, files
     try {
       entries = await subdirectory('catalog')
@@ -124,25 +132,50 @@ export function createCatalog(directory) {
         .map((f) => inspect(entries, f.name))
     )
     const liveIds = new Set(records.filter((b) => b.available).map((b) => b.board_id))
-    const term = normalizeBoardName(query)
     return records
-      .filter(
-        (b) =>
-          (b.available || !liveIds.has(b.board_id)) &&
-          (!term || normalizeBoardName(b.name).includes(term) || b.board_id.includes(term))
-      )
+      .filter((b) => b.available || !liveIds.has(b.board_id))
       .sort((a, b) => a.name.localeCompare(b.name) || a.workspace.localeCompare(b.workspace))
   }
 
-  async function lookup(reference, byId = false) {
+  function placement(state, board) {
+    const row = state.boards[board.board_id]
+    return { ...board, project_id: row?.project_id ?? null, archived: row?.archived ?? false }
+  }
+
+  async function library() {
+    const [state, entries] = await Promise.all([directoryState.read(), registered()])
+    return {
+      catalog_id: catalogId,
+      projects: state.projects,
+      boards: entries.map((b) => placement(state, b)),
+      revision: state.revision
+    }
+  }
+
+  async function list(query = '', onlyId, projectId) {
+    const [entries, state] = await Promise.all([registered(onlyId), directoryState.read()])
+    const term = normalizeBoardName(query)
+    return entries
+      .map((b) => placement(state, b))
+      .filter(
+        (b) =>
+          !b.archived &&
+          (projectId === undefined || b.project_id === projectId) &&
+          (!term || normalizeBoardName(b.name).includes(term) || b.board_id.includes(term))
+      )
+  }
+
+  async function lookup(reference, byId = false, projectId) {
     if (typeof reference !== 'string' || !reference.trim())
       throw error(400, 'INVALID_BOARD_NAME', 'Supply a board name or ID.')
     const key = normalizeBoardName(reference)
     if (byId && !isBoardId(key))
       throw error(400, 'INVALID_BOARD_ID', 'Pass the board_id returned by board_list or board_create.')
-    const candidates = await list('', byId ? key : undefined)
+    const candidates = await list('', byId ? key : undefined, projectId)
     let matches = candidates.filter((b) => b.board_id === key)
     if (!matches.length && !byId) matches = candidates.filter((b) => normalizeBoardName(b.name) === key)
+    if (!matches.length && byId && (await directoryState.read()).boards[key]?.archived)
+      throw error(409, 'BOARD_ARCHIVED', 'Restore this board in Projects before opening it from the catalog.')
     if (!matches.length)
       throw error(404, 'BOARD_NOT_FOUND', 'No registered board matches. Use board_list or board_create.')
     const ids = new Set(matches.map((board) => board.board_id))
@@ -166,8 +199,129 @@ export function createCatalog(directory) {
     return available[0]
   }
 
-  async function managedRoot(name) {
-    const key = digest(normalizeBoardName(boardName(name)))
+  function requireProject(state, projectId) {
+    const project = state.projects.find((p) => p.project_id === projectId)
+    if (!project) throw error(404, 'PROJECT_NOT_FOUND', 'This project no longer exists.')
+    return project
+  }
+
+  async function editProject(action, id, name, identity) {
+    return directoryState.change(identity, 'project.' + action, (state) => {
+      const project =
+        action === 'create' ? { project_id: 'project-' + randomUUID() } : requireProject(state, id)
+      const before = project.name ?? null
+      const changes = {}
+      if (action === 'delete') {
+        state.projects = state.projects.filter((p) => p !== project)
+        const released = []
+        for (const [boardId, board] of Object.entries(state.boards)) {
+          if (board.project_id === id) {
+            board.project_id = null
+            released.push(boardId)
+          }
+        }
+        if (released.length) changes.boards = { before: released, after: [] }
+      } else {
+        const label = boardName(name, 'project')
+        if (
+          state.projects.some(
+            (p) => p !== project && normalizeBoardName(p.name) === normalizeBoardName(label)
+          )
+        )
+          throw error(409, 'PROJECT_NAME_IN_USE', 'A project already uses this name.')
+        project.name = label
+        if (action === 'create') state.projects.push(project)
+      }
+      changes.name = { before, after: action === 'delete' ? null : project.name }
+      return {
+        target: project.project_id,
+        label: project.name,
+        changes,
+        result: project,
+        changed: action !== 'update' || project.name !== before
+      }
+    })
+  }
+
+  async function arrangeBoard(id, fields, identity) {
+    if (!isBoardId(id)) throw error(400, 'INVALID_BOARD_ID', 'Use a registered board ID.')
+    if (
+      !fields ||
+      typeof fields !== 'object' ||
+      !Object.keys(fields).length ||
+      Object.keys(fields).some((key) => !['project_id', 'archived'].includes(key))
+    )
+      throw error(422, 'INVALID_BOARD_FIELDS', 'Supply a project_id or archived flag.')
+    return directoryState.change(identity, 'board.organize', async (state) => {
+      const [board] = await registered(id)
+      if (!board) throw error(404, 'BOARD_NOT_FOUND', 'This board is no longer registered.')
+      const previous = state.boards[id] ?? { project_id: null, archived: false }
+      if (fields.project_id !== undefined && fields.project_id !== null)
+        requireProject(state, fields.project_id)
+      if (fields.archived !== undefined && typeof fields.archived !== 'boolean')
+        throw error(422, 'INVALID_ARCHIVE', 'Use true or false for archived.')
+      const next = { ...previous, ...fields }
+      state.boards[id] = next
+      const changes = {}
+      for (const key of Object.keys(fields))
+        if ((previous[key] ?? (key === 'archived' ? false : null)) !== next[key])
+          changes[key] = { before: previous[key] ?? (key === 'archived' ? false : null), after: next[key] }
+      return {
+        target: id,
+        label: board.name,
+        changes,
+        result: { board_id: id, project_id: next.project_id, archived: next.archived ?? false },
+        changed: next.project_id !== previous.project_id || !!next.archived !== !!previous.archived
+      }
+    })
+  }
+
+  // Reserve the identity and membership together before initializing a new Markdown workspace.
+  // Concurrent or retried creates in a project converge on the same board.
+  async function reserveBoard(name, projectId, identity) {
+    const label = boardName(name),
+      key = normalizeBoardName(label)
+    return directoryState.change(identity, 'board.create', async (state) => {
+      if (projectId !== null) requireProject(state, projectId)
+      const entries = (await registered()).map((b) => placement(state, b))
+      const matches = entries.filter(
+        (b) => !b.archived && b.project_id === projectId && normalizeBoardName(b.name) === key
+      )
+      if (matches.length > 1)
+        throw error(409, 'BOARD_AMBIGUOUS', 'More than one board has this name in the project.', {
+          boards: matches
+        })
+      if (matches.length) {
+        if (!matches[0].available)
+          throw error(409, 'BOARD_UNAVAILABLE', 'This board is unavailable at its registered location.')
+        return { result: { existing: matches[0] }, changed: false }
+      }
+      const known = new Set(entries.map((b) => b.board_id))
+      for (const [id, row] of Object.entries(state.boards)) {
+        if (
+          !known.has(id) &&
+          !row.archived &&
+          row.project_id === projectId &&
+          row.initial_name &&
+          normalizeBoardName(row.initial_name) === key
+        )
+          return { result: { board_id: id, name: row.initial_name }, changed: false }
+      }
+      const id = 'board-' + randomUUID()
+      state.boards[id] = { project_id: projectId, initial_name: label }
+      return {
+        target: id,
+        label,
+        changes: { name: { before: null, after: label }, project_id: { before: null, after: projectId } },
+        result: { board_id: id, name: label }
+      }
+    })
+  }
+
+  async function managedRoot(name, allocatedId) {
+    if (allocatedId && !isBoardId(allocatedId))
+      throw error(400, 'INVALID_BOARD_ID', 'Invalid managed board ID.')
+    const key = allocatedId ?? digest(normalizeBoardName(boardName(name)))
     const parent = await subdirectory('boards', true)
     const root = join(parent, key)
     await mkdir(root, { recursive: true, mode: 0o700 })
@@ -177,5 +331,16 @@ export function createCatalog(directory) {
     return root
   }
 
-  return { remember, list, lookup, managedRoot }
+  return {
+    id: catalogId,
+    remember,
+    list,
+    lookup,
+    managedRoot,
+    library,
+    history: directoryState.history,
+    editProject,
+    arrangeBoard,
+    reserveBoard
+  }
 }

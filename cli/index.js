@@ -52,15 +52,27 @@ export async function main(argv = process.argv) {
     const json = cli.opts().json
     process.stdout.write(JSON.stringify(value, null, json ? 0 : 2) + '\n')
   }
-  async function serve() {
+  async function serve(libraryOnly = false) {
     const options = cli.opts()
     let server
     try {
-      server = await startServer(options.workspace, {
+      server = await startServer(libraryOnly ? null : options.workspace, {
         port:options.port, identity:identity(), catalog, expectedBoardId:selectedBoard?.board_id
       })
     } catch (issue) {
-      if (issue.code !== 'WORKSPACE_OWNED') throw issue
+      if (libraryOnly && issue.code === 'EADDRINUSE') {
+        const base = 'http://127.0.0.1:' + options.port
+        const remote = await fetch(base + '/api/library',{signal:AbortSignal.timeout(2000),redirect:'error'})
+          .then(r => r.ok ? r.json() : null).catch(() => null)
+        if (remote?.catalog_id === catalog.id) {
+          const url = base + '/#/projects'
+          if (options.json) output({url,reused:true})
+          else process.stderr.write('MKanban Projects is available at ' + url + '\n')
+          if (options.open) openBrowser(url)
+          return
+        }
+      }
+      if (libraryOnly || issue.code !== 'WORKSPACE_OWNED') throw issue
       const current=await client()
       const runtime=await current.storage.readRuntime()
       if (!runtime || !await current.online()) throw issue
@@ -76,8 +88,11 @@ export async function main(argv = process.argv) {
       if (options.open) openBrowser(url)
       return
     }
-    const url = 'http://127.0.0.1:' + server.port
-    if (options.json) output({workspace: server.storage.root, url, mcp_url:url+'/mcp'})
+    const url = 'http://127.0.0.1:' + server.port + (libraryOnly ? '/#/projects' : '')
+    if (libraryOnly) {
+      if (options.json) output({url})
+      else process.stderr.write('MKanban Projects is available at ' + url + '\n')
+    } else if (options.json) output({workspace: server.storage.root, url, mcp_url:url+'/mcp'})
     else process.stderr.write('MKanban is serving ' + server.storage.root + ' at ' + url + '\nMCP '+url+'/mcp\n')
     const stop = () => server.close().catch(error => {
       process.stderr.write(error.message + '\n')
@@ -87,8 +102,9 @@ export async function main(argv = process.argv) {
     process.once('SIGINT', stop)
     if (options.open) openBrowser(url)
   }
-  cli.action(serve)
-  cli.command('serve').description('Start the local coordination server').action(serve)
+  cli.action(() => serve())
+  cli.command('serve').description('Start the local coordination server').action(() => serve())
+  cli.command('projects').description('Open the project library from any directory').action(() => serve(true))
   cli.command('init').description('Initialize missing workspace files').action(async () => {
     const {storage, online} = await client()
     if (!await online()) {

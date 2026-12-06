@@ -1,4 +1,5 @@
 import { scheduleFor } from '../shared/schedule.js'
+import { registerLibrary } from './library-web.js'
 import express from 'express'
 import {attribution} from './activity.js'
 import {fileURLToPath} from 'node:url'
@@ -35,17 +36,18 @@ export function safeLocalRequest(req, res, next) {
 }
 const asyncHandler = fn => (req, res, next) => Promise.resolve(fn(req, res)).catch(next)
 
-export function createApp({storage, service, events, mcp}) {
+export function createApp({storage, service, events, mcp, catalog, pool}) {
   const app = express()
   app.disable('x-powered-by')
   app.use(safeLocalRequest)
   if (mcp) app.use('/mcp', mcp.router)
+  if (pool) app.use('/api/b/:boardId', asyncHandler(pool.forward))
   app.use('/api', (req, res, next) => {
     res.set('Cache-Control', 'no-store')
     // Discovery metadata may outlive a process. Fence CLI writes even if a
     // different workspace later binds its port.
     const expected = req.get('X-MKanban-Workspace')
-    if (expected && expected !== encodeURIComponent(storage.root)) {
+    if (expected && expected !== encodeURIComponent(storage?.root ?? '')) {
       return next(fail(409, 'WORKSPACE_MISMATCH', 'This server manages another workspace.'))
     }
     if (['POST', 'PATCH', 'DELETE'].includes(req.method) &&
@@ -54,9 +56,26 @@ export function createApp({storage, service, events, mcp}) {
     }
     next()
   }, async (req, _res, next) => {
-    if (req.get('X-MKanban-Board')) await storage.assertBoardId(req.get('X-MKanban-Board'))
+    if (req.get('X-MKanban-Board')) {
+      if (!storage) throw fail(409,'BOARD_MISMATCH','Select a board in Projects.')
+      await storage.assertBoardId(req.get('X-MKanban-Board'))
+    }
     next()
   }, express.json({limit: '1mb', strict: true}))
+  if (catalog) registerLibrary(app,catalog,requestIdentity)
+  if (storage) registerWorkspace(app,{storage, service, events})
+  else {
+    app.get('/api/state', (_req,res) => res.json({catalog_only:true,board:null,tasks:[],agents:[],templates:[],records:[],diagnostics:[]}))
+  }
+  app.use('/api', (_req, _res, next) => next(fail(404, 'NOT_FOUND', 'Unknown API endpoint.')))
+  app.use(express.static(dist, {index: 'index.html', dotfiles: 'deny'}))
+  app.get(/^\/(?:projects|overview|kanban|board|gantt|progress|network|agents|tasks|records(?:\/[A-Z][A-Z0-9]*)?|history|settings)?\/?$/, (_req, res) =>
+    res.sendFile('index.html', {root: dist}))
+  app.use(handleError)
+  return app
+}
+
+function registerWorkspace(app,{storage,service,events}) {
   app.get('/api/events', events.connect)
   app.get('/api/guide', asyncHandler(async (_req,res) => res.json({body:await storage.readGuide()})))
   app.get('/api/graph', asyncHandler(async (_req,res) => res.json(await service.graph())))
@@ -120,18 +139,14 @@ export function createApp({storage, service, events, mcp}) {
   for (const action of ['move', 'claim', 'renew', 'release', 'submit', 'block', 'approve', 'reject', 'recover', 'resolve']) {
     mutation('post', 'tasks/:id/' + action, 'tasks', action)
   }
-  app.use('/api', (_req, _res, next) => next(fail(404, 'NOT_FOUND', 'Unknown API endpoint.')))
-  app.use(express.static(dist, {index: 'index.html', dotfiles: 'deny'}))
-  app.get(/^\/(?:overview|kanban|board|gantt|progress|network|agents|tasks|records(?:\/[A-Z][A-Z0-9]*)?|history|settings)?\/?$/, (_req, res) =>
-    res.sendFile('index.html', {root: dist}))
-  app.use((error, _req, res, next) => {
-    if (res.headersSent) return next(error)
-    const status = error.status ?? 500
-    const malformed = error.type === 'entity.parse.failed'
-    const message = malformed ? 'Invalid JSON request.' : status >= 500 && !error.status
-      ? 'An unexpected server error occurred.' : error.message
-    const code = malformed ? 'INVALID_JSON' : error.type === 'entity.too.large' ? 'REQUEST_TOO_LARGE' : error.code || 'REQUEST_FAILED'
-    res.status(status).json({error: {code, message, details: error.details || {}}})
-  })
-  return app
+}
+
+function handleError(error, _req, res, next) {
+  if (res.headersSent) return next(error)
+  const status = error.status ?? 500
+  const malformed = error.type === 'entity.parse.failed'
+  const message = malformed ? 'Invalid JSON request.' : status >= 500 && !error.status
+    ? 'An unexpected server error occurred.' : error.message
+  const code = malformed ? 'INVALID_JSON' : error.type === 'entity.too.large' ? 'REQUEST_TOO_LARGE' : error.code || 'REQUEST_FAILED'
+  res.status(status).json({error: {code, message, details: error.details || {}}})
 }
