@@ -22,6 +22,7 @@ import { projectNetwork } from '../server/project-network.js'
 import { scheduleFor } from '../shared/schedule.js'
 import { sectionsFor } from '../shared/records.js'
 import { openStorage } from '../server/storage.js'
+import { authenticate } from '../server/alm-control.js'
 import { error } from '../server/filesystem/metadata.js'
 import { createManagedBoard, createProjectBoard } from './boards.js'
 
@@ -41,7 +42,7 @@ export async function createBoardMcp({
     : 'Use project_list to discover projects and their boards. Supply project_id to board_list or board_resolve to narrow the search. Use board_create to create a named board. Pass its board_id on every task, plan and history call. Confirm the target with workspace_status.'
   const instructions =
     selectionInstructions +
-    ' MCP works with the UI closed. Discover document sections with record_section_list, inspect Markdown links with project_graph, and read gantt_get or progress_get for scheduling and progress. Use a stable as_actor for attribution. Claim before implementation and submit for review.'
+    ' MCP works with the UI closed. Discover enabled lifecycle modules and record fields with alm_catalog. Use traceability_get, impact_analyze and context_build for related work, project_graph for Markdown links, and gantt_get or progress_get for scheduling and progress. Use a stable as_actor for attribution. Claim before implementation and submit for review.'
   const session = randomUUID()
   const server = new McpServer({ name: 'mkanban', version }, { instructions, capabilities: { tools: {} } })
 
@@ -175,6 +176,8 @@ export async function createBoardMcp({
       run: args => args.project_id === undefined ? createManagedBoard(catalog,args.name,identity(args.as_actor))
         : createProjectBoard(catalog,args.name,args.project_id,identity(args.as_actor))
     })
+    catalogTools.set('portfolio_get',{description:'Read progress, risks, releases and depends-on relationships across registered projects.',schema:z.strictObject({}),readOnly:true,run:() => catalog.portfolio()})
+    catalogTools.set('project_configure',{description:'Set project-wide module switches and prerequisite project IDs.',schema:z.strictObject({project_id:id,modules:z.record(z.string(),z.boolean()).optional(),dependencies:z.array(id).optional(),as_actor:actorField}),readOnly:false,run:({project_id,as_actor,...fields}) => catalog.configureProject(project_id,fields,identity(as_actor))})
     catalogTools.set('project_list',{description:'List projects and their boards, including ungrouped, archived and unavailable boards.',schema:z.strictObject({}),readOnly:true,run:() => catalog.library()})
     catalogTools.set('project_history',{description:'Read the project directory activity, including project names, board membership, archiving and restoration.',
       schema:z.strictObject({before:z.number().int().positive().optional(),limit:z.number().int().min(1).max(100).optional()}),readOnly:true,run:args => catalog.history(args)})
@@ -196,6 +199,9 @@ export async function createBoardMcp({
     }
   }
 
+  for (const [name,tool] of catalogTools) if (!tool.readOnly || name==='portfolio_get') {
+    tool.schema=tool.schema.extend({catalog_credential:z.string().max(256).optional().describe('Manager credential for protected catalog operations.')})
+  }
   const tools = Array.from([...catalogTools, ...workspaceTools], ([name, tool]) => ({
     name,
     description: tool.description,
@@ -224,7 +230,9 @@ export async function createBoardMcp({
         if (catalogTool) {
           const parsed = tool.schema.safeParse(args)
           if (!parsed.success) throw error(422, 'INVALID_TOOL_INPUT', parsed.error.message)
-          data = await catalogTool.run(parsed.data)
+          const {catalog_credential,...catalogArgs}=parsed.data
+          if (!tool.readOnly || name === 'portfolio_get') await catalog.authorizeCatalog(name,catalogArgs,catalog_credential ?? (!local && !catalogOnly ? process.env.MKANBAN_CATALOG_TOKEN : undefined))
+          data = await catalogTool.run(catalogArgs)
         } else {
           const target = await selectTarget(args.project_dir, args.board_id)
           if (target.selection === 'host_root' && !tool.readOnly) {
@@ -239,6 +247,7 @@ export async function createBoardMcp({
             args.as_actor ?? (claiming ? args.agent : undefined)
           )
           const caller = identity(author.data)
+          if (!local && !catalogOnly && !args.credential && process.env.MKANBAN_AGENT_TOKEN) args = {...args,credential:process.env.MKANBAN_AGENT_TOKEN}
           data = local
             ? await local.service.callTool(name, { ...args, board_id: target.expectedBoardId }, caller)
             : await withMcpWorkspace(target.root, caller, (p) => p.callTool(name, args), {
@@ -273,6 +282,8 @@ export async function createBoardMcp({
     if (!target) return fallback
     const client = local ?? (await workspaceClient(target.root))
     await client.storage.assertBoardId(target.expectedBoardId)
+    const raw = await client.storage.snapshot()
+    authenticate(raw, !local && !catalogOnly ? process.env.MKANBAN_AGENT_TOKEN : undefined,'read',identity())
     return run({
       boardId:client.storage.readBoardId,
       async state() {
@@ -316,7 +327,7 @@ export async function createBoardMcp({
           const s = await p.state()
           if (key === 'graph') return contents(uri, projectNetwork(s, await p.boardId(), await p.guide()))
           if (key === 'sections') return contents(uri, sectionsFor(s.board))
-          if (key === 'gantt') return contents(uri, scheduleFor(s.tasks))
+          if (key === 'gantt') return contents(uri, scheduleFor(s.tasks,s.records))
           return contents(
             uri,
             key === 'dependencies' ? Object.fromEntries(s.tasks.map((t) => [t.id, t.dependencies])) : s[key]
@@ -357,7 +368,7 @@ export async function createBoardMcp({
         instructions +
           ' Read mkanban://workspace/guide. Use claim_next for agent ' +
           agent +
-          ' and retain its token. Report blockers or submit work with evidence.'
+          ' and retain its token. Use context_build with the task key to read relevant requirements, design and tests. Report blockers or submit work with evidence.'
       )
   )
   server.registerPrompt(

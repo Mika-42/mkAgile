@@ -31,6 +31,7 @@ export const useWorkspace = defineStore('workspace', () => {
   const agents = ref([])
   const templates = ref([])
   const records = ref([])
+  const modules = ref({}), standards = ref([]), projectId = ref(null)
   const diagnostics = ref([])
   const workspace = ref('')
   const historyVersion = ref(0)
@@ -78,6 +79,9 @@ export const useWorkspace = defineStore('workspace', () => {
       agents.value = state.agents
       templates.value = state.templates
       records.value = state.records ?? []
+      modules.value = state.modules ?? {}
+      standards.value = state.shared_standards ?? []
+      projectId.value = state.project_id ?? null
       diagnostics.value = state.diagnostics
       workspace.value = state.workspace
       loaded.value = true
@@ -146,6 +150,6 @@ export const useWorkspace = defineStore('workspace', () => {
   function library(method = 'GET', path = '', data) {
     return request(method, '/library' + path, data, actor.value, '/api')
   }
-  return { board, catalogOnly, library, tasks, agents, templates, records, diagnostics, workspace, editor, message, loadError,
+  return { board, modules, standards, projectId, catalogOnly, library, tasks, agents, templates, records, diagnostics, workspace, editor, message, loadError,
     resolveDocumentId, get:(path) => request('GET',path), history, historyVersion, connectionInfo, actor, setActor, loaded, connected, theme, connect, disconnect, reload, mutate, notify, setTheme, openTask, newTask, closeEditor }
 })

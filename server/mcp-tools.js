@@ -1,3 +1,4 @@
+import { categories, categoryOf, permissions, recordType, relationTypes, roleOptions, taskDimensions } from '../shared/alm.js'
 import { z } from 'zod'
 import { entityTarget } from './activity.js'
 import { defaultSections, recordIdPattern, recordStatuses, sectionIdPattern, referencePattern, statusesFor } from '../shared/records.js'
@@ -21,7 +22,10 @@ const taskType = z.enum(['feature', 'bug', 'refactoring', 'documentation', 'test
 const date = z.iso.date().nullable().optional()
 const references = z.array(z.string().regex(referencePattern)).optional()
   .describe('Complete list of typed links from this document, e.g. record:ADR-0001, task:TASK-…, template:feature, guide:AGENTS')
+const relations = z.array(z.strictObject({type:z.enum(relationTypes),target:z.string().regex(referencePattern)})).max(500).optional()
+const dimensions = Object.fromEntries(taskDimensions.map(k => [k,text.nullable().optional()]))
 const taskFields = {
+  ...dimensions, relations, actual_start:date, actual_finish:date, effort_hours:z.number().nonnegative().nullable().optional(),
   references, blocked_reason:z.string().nullable().optional(),
   title: text.optional(),
   type: taskType.optional(),
@@ -33,10 +37,11 @@ const taskFields = {
   due_date: date,
   dependencies: z.array(id).optional().describe('Complete list of prerequisite task IDs'),
   tags: z.array(text).optional(),
-  sprint: text.nullable().optional(),
   body: z.string().optional().describe('Markdown body without front matter')
 }
 const agentFields = {
+  kind:z.enum(['human','agent']).optional(), model:z.string().optional(), roles:z.array(z.enum(roleOptions)).optional(),
+  permissions:z.array(z.enum(permissions)).optional(), available:z.boolean().optional(), weekly_capacity:z.number().min(0).max(168).nullable().optional(), responsibilities:z.string().optional(),
   name: text.optional(),
   description: z.string().optional(),
   color: color.optional(),
@@ -71,7 +76,7 @@ const projectDirectory = z
 function tool(name, description, shape, execute, { readOnly = false, target } = {}) {
   workspaceTools.set(name, {
     description,
-    schema: z.strictObject({ ...shape, as_actor: identityField, board_id:id.optional().describe('Stable board ID returned by board_list, board_resolve or board_create.'), project_dir: projectDirectory }),
+    schema: z.strictObject({ ...shape, credential:z.string().max(256).optional().describe('Board-scoped agent credential. A stdio client may supply MKANBAN_AGENT_TOKEN.'), change_reason:text.max(2000).optional().describe('Justification recorded with this action.'), as_actor: identityField, board_id:id.optional().describe('Stable board ID returned by board_list, board_resolve or board_create.'), project_dir: projectDirectory }),
     execute,
     readOnly,
     target
@@ -141,18 +146,18 @@ const sectionId = z.string().regex(sectionIdPattern).describe(
 const recordId = z.string().regex(recordIdPattern).describe('Board-local document ID such as SDD-0001 or SRS-0001')
 tool('record_section_list', 'Discover record sections, document counts and their available statuses.', {}, async p => {
   const s = await p.state()
-  return {sections:s.board.record_sections.map(section => ({...section, count:s.records.filter(r => r.section === section.id).length,
+  return {sections:s.board.record_sections.map(section => ({...section,category:categoryOf(section),entity_kind:recordType(section.id).kind,attributes:recordType(section.id).fields, count:s.records.filter(r => r.section === section.id).length,
     statuses:Object.keys(statusesFor(section.id))}))}
 }, {readOnly:true})
 mutation('record_section_create', 'Register a document section and its numbering prefix.', 'sections', 'create',
-  {id:sectionId, name:text, description:z.string().optional()})
+  {id:sectionId, name:text, description:z.string().optional(),category:z.enum(categories).optional()})
 mutation('record_section_update', 'Rename a section or edit its description.', 'sections', 'update',
-  {id:sectionId, name:text.optional(), description:z.string().optional()})
+  {id:sectionId, name:text.optional(), description:z.string().optional(),category:z.enum(categories).optional()})
 mutation('record_section_delete', 'Remove an empty custom section.', 'sections', 'delete', {id:sectionId})
 tool('project_graph', 'Get the board-wide directed JSON graph of Markdown tasks, records, templates and the workspace guide. Includes statuses, blockers, dependencies, references and unresolved targets.',
   {}, p => p.graph(), {readOnly:true})
 tool('gantt_get', 'Read scheduled and unscheduled tasks with their dates, dependencies, warnings and revisions.', {},
-  async p => scheduleFor((await p.state()).tasks), {readOnly:true})
+  async p => { const s = await p.state(); return scheduleFor(s.tasks,s.records) }, {readOnly:true})
 tool('progress_get', 'Read daily UTC burn-up and burn-down from observed history. Each point gives scope, completed and remaining work. Cancelled work is excluded.', {
   unit:z.enum(['tasks','points']).optional(), from:z.iso.date().optional(), to:z.iso.date().optional()
 }, (p,args) => p.progress(args), {readOnly:true})
@@ -167,6 +172,7 @@ mutation('column_move', 'Move a column before another column, or omit before_id 
 mutation('task_schedule','Set the start and due date on the task shown in Kanban and Gantt. Supply null to clear a date.', 'tasks','update',
   {id, revision, start_date:z.iso.date().nullable(), due_date:z.iso.date().nullable()})
 const recordFields = {
+  relations, attributes:z.record(z.string(),z.union([z.string(),z.number(),z.boolean(),z.null()])).optional().describe('Structured fields for this section from record_section_list.'),
   title: text,
   references,
   status: z.enum(recordStatuses).optional().describe('ADR: pending (default), adopted, rejected. Other sections: draft (default), published, archived.'),
@@ -220,6 +226,7 @@ tool(
   'task_list',
   'Search IDs, titles and body text. Set available to find claim candidates for an agent; filter assigned work with assignee.',
   {
+    ...dimensions,
     agent: id.optional(),
     assignee: id.nullable().optional(),
     status: id.optional(),
@@ -228,10 +235,11 @@ tool(
     offset: z.number().int().nonnegative().default(0),
     limit: z.number().int().min(1).max(200).default(50)
   },
-  async (p, { agent, assignee, status, available, query, offset, limit }) => {
+  async (p, { agent, assignee, status, available, query, offset, limit, ...filters }) => {
     const tasks = (await p.state(agent)).tasks.filter(
       (t) =>
         (assignee === undefined || (t.assignee ?? null) === assignee) &&
+        Object.entries(filters).every(([key,value]) => (t[key] ?? null) === value) &&
         (!status || t.status === status) &&
         (available === undefined || t.available === available) &&
         (!query || [t.id, t.title, t.body].some((s) => s.toLowerCase().includes(query.toLowerCase())))
@@ -304,6 +312,7 @@ const operations = [
     { token, notes: text.optional(), test_results: text.optional() }
   ],
   ['block', 'Record an impediment and release the reservation.', { token, reason: text }],
+  ['review', 'Record an independent review of submitted work and its rationale before final approval.', { reason: text }],
   ['approve', 'Supervisor: approve reviewed work and unlock completed prerequisites.', {}],
   ['reject', 'Supervisor: record feedback and return reviewed work to pending.', { reason: text }],
   ['resolve', 'Supervisor: clear the blocker and return the task to pending.', {}],
@@ -365,7 +374,7 @@ tool(
           body: z.string().max(100000),
           type: taskType.optional(),
           priority: priority.optional(),
-          start_date:date, due_date:date, story_points:taskFields.story_points, references,
+          start_date:date, due_date:date, story_points:taskFields.story_points, ...dimensions, references, relations,
           depends_on: z.array(id).optional().describe('Prerequisite keys in this plan'),
           dependencies: z.array(id).optional().describe('Existing workspace task IDs')
         })
@@ -375,6 +384,30 @@ tool(
   },
   (p, args) => p.mutate('plans', 'apply', null, args)
 )
+const graphKey = z.string().regex(referencePattern)
+for (const [name,report,description,fields] of [
+  ['alm_catalog','catalog','Discover document categories, structured entity fields and available project modules.',{}],
+  ['traceability_get','traceability','Build the requirement matrix with design, tasks, tests, evidence and standards.',{}],
+  ['impact_analyze','impact','Find potentially affected graph nodes and an explanatory typed path for each.',{key:graphKey,depth:z.number().int().min(1).max(12).optional()}],
+  ['risk_register','risks','List scored risks, the five by five matrix and mitigating work.',{}],
+  ['release_list','releases','Read releases with milestones, deliverables, tasks and Markdown release notes.',{}],
+  ['resource_workload','resources','Inspect people, agents, assignments, capacity, hours and utilization.',{}],
+  ['compliance_get','compliance','Inspect applicability, assessments, standards, violations and evidence.',{}],
+  ['standard_list','standards','Read shared standards from their canonical project and revision.',{}],
+  ['dashboard_get','dashboard','Read risk, requirement coverage, verification and delivery indicators.',{}],
+  ['context_build','context','Build a task brief from linked records, requirements, resources and dependencies.',{key:graphKey,depth:z.number().int().min(1).max(12).optional(),limit:z.number().int().min(1).max(200).optional()}],
+  ['workflow_list','automation','Read the configured bounded event rules and their publication state.',{}],
+  ['document_control','control','Inspect document stages, authorized decisions, revisions and captured baselines.',{}],
+  ['document_versions','versions','List observed revisions of a task or record, including deleted documents.',{key:graphKey}],
+  ['document_compare','compare','Compare two revisions field by field. The latest is the default target.',{key:graphKey,from:revision,to:revision.optional()}]
+]) tool(name,description,fields,(p,args) => p.report(report,args),{readOnly:true})
+mutation('alm_configure','Configure ungrouped board modules, MCP credential enforcement and independent approvals. Project-wide module overrides take precedence.','alm','configure',{
+  modules:z.record(z.string(),z.boolean()).optional(),require_credentials:z.boolean().optional(),separate_approval:z.boolean().optional()
+})
+mutation('standard_share','Share one canonical standards document for reuse across catalog projects.','alm','share',{id:recordId})
+mutation('baseline_create','Capture an immutable set of task and record revision hashes.','alm','baseline',{title:text,description:z.string().optional(),keys:z.array(graphKey).max(2000).optional()})
+mutation('agent_credential_issue','Rotate an agent credential. Requires an authenticated board manager.','alm','credential',{id})
+for (const action of ['submit','review','approve','obsolete','reopen']) mutation('document_'+action, 'Record the document '+action+' decision with an audited justification.', 'records',action,{id:recordId,revision,reason:text.max(2000)})
 tool(
   'history_list',
   'Inspect chronological workspace activity. Returns newest entries first, field-level before/after changes and a pagination cursor. Set calls to include reads, failures and no-ops.',

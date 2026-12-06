@@ -25,6 +25,8 @@ const sprints = computed(() => [...new Set(store.tasks.map(task => task.sprint).
       <label>Tag<select v-model="filters.tag"><option value="">Any tag</option><option v-for="tag in tags" :key="tag">{{ tag }}</option></select></label>
       <label>Sprint<select v-model="filters.sprint"><option value="">Any sprint</option><option v-for="sprint in sprints" :key="sprint">{{ sprint }}</option></select></label>
       <label>Status<select v-model="filters.status"><option value="">Any status</option><option v-for="col in store.board.columns" :key="col.id" :value="col.id">{{ col.name }}</option></select></label>
+      <label v-for="(label,key) in {lifecycle_status:'Lifecycle status',epic_id:'Epic',feature_id:'Feature',release_id:'Release',parent_id:'Parent task'}" :key="key">{{label}}<select v-model="filters[key]"><option value="">Any</option>
+        <option v-for="v in [...new Set(store.tasks.map(t=>t[key]).filter(Boolean))]" :key="v" :value="v">{{store.records.find(r=>r.id===v)?.title ?? store.tasks.find(t=>t.id===v)?.title ?? v}}</option></select></label>
       <div class="filter-checks"><label v-for="key in ['overdue','available','blocked','unassigned']" :key="key"><input v-model="filters[key]" type="checkbox"/> {{ displayName(key) }}</label></div>
     </div>
   </div>

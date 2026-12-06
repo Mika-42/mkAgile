@@ -168,11 +168,11 @@ export async function main(argv = process.argv) {
     .requiredOption('--body-file <path>').requiredOption('--revision <hash>').option('--token <token>').option('--agent <id>')
     .action(async (id, o) => modify(id, 'PATCH', '', {body: await readFile(o.bodyFile, 'utf8'), revision: o.revision, token: o.token, agent: o.agent}))
   task.command('delete <id>').option('--revision <hash>').action((id, o) => modify(id, 'DELETE', '', o))
-  for (const action of ['claim', 'claim-next', 'renew', 'release', 'submit', 'block', 'approve', 'reject', 'recover', 'resolve']) {
+  for (const action of ['claim', 'claim-next', 'renew', 'release', 'submit', 'block', 'review', 'approve', 'reject', 'recover', 'resolve']) {
     const operation = task.command(action + (action === 'claim-next' ? '' : ' <id>'))
     if (['claim', 'claim-next'].includes(action)) operation.requiredOption('--agent <id>')
     if (['renew', 'release', 'submit', 'block'].includes(action)) operation.requiredOption('--token <token>').option('--agent <id>')
-    if (['block', 'reject'].includes(action)) operation.requiredOption('--reason <reason>')
+    if (['block', 'review', 'reject'].includes(action)) operation.requiredOption('--reason <reason>')
     if (action === 'submit') operation.option('--notes <text>').option('--test-results <text>')
     operation.action(async (...args) => {
       const options = operation.opts()

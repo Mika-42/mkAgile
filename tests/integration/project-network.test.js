@@ -12,9 +12,7 @@ test('named boards share sections, typed links, column moves, schedules and JSON
     const call = (name, args = {}) => agent.ok(name, { ...args, board_id })
     const code = async (name, args) =>
       (await agent.call(name, { ...args, board_id })).structuredContent.error?.code
-    expect((await call('record_section_list')).sections.map((s) => s.id)).toEqual([
-      'ADR', 'SAD', 'SDD', 'SRS'
-    ])
+    expect((await call('record_section_list')).sections.map((s) => s.id)).toEqual(expect.arrayContaining(['ADR','SAD','SDD','SRS','REQ','TC','RISK','ISO','KB']))
     await call('record_section_create', { id: 'RFC', name: 'Proposals' })
     await call('record_section_update', { id: 'RFC', name: 'Requests for comments' })
     const adr = await call('record_create', {
@@ -212,8 +210,9 @@ test('an older board inherits SRS and keeps its custom SDD metadata, documents a
   const agent = await connectAgent(workspace, 'Mia')
   try {
     const { sections } = await agent.ok('record_section_list')
-    expect(sections.map(s => s.id)).toEqual(['ADR', 'SAD', 'RFC', 'SDD', 'SRS'])
-    expect(sections).toMatchObject([
+    const restored = sections.filter(s => ['ADR','SAD','RFC','SDD','SRS'].includes(s.id))
+    expect(restored.map(s => s.id)).toEqual(['ADR', 'SAD', 'RFC', 'SDD', 'SRS'])
+    expect(restored).toMatchObject([
       ...savedSections, { id: 'SRS', count: 0, statuses: ['draft', 'published', 'archived'] }
     ])
     expect(await agent.ok('record_get', { id: oldDesign.id })).toMatchObject({
@@ -238,7 +237,7 @@ test('an older board inherits SRS and keeps its custom SDD metadata, documents a
     expect([spec.id, next.id]).toEqual(['SRS-0001', 'SDD-0002'])
     expect((await agent.ok('record_get', { id: spec.id })).dependents).toEqual([next.id])
     expect(await readFile(join(base, 'records', 'SRS-0001.md'), 'utf8')).toContain('Find by title')
-    expect(JSON.parse(await readFile(boardFile, 'utf8')).record_sections).toMatchObject([
+    expect(JSON.parse(await readFile(boardFile, 'utf8')).record_sections.filter(s => restored.some(r => r.id === s.id))).toMatchObject([
       ...savedSections, { id: 'SRS', name: 'Product requirements' }
     ])
   } finally {

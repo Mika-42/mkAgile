@@ -3,6 +3,7 @@ import { computed, onMounted, reactive, ref } from 'vue'
 import { Trash2 } from 'lucide-vue-next'
 import { useWorkspace } from '../store.js'
 import ProjectReferences from './ProjectReferences.vue'
+import { fieldDefaults, recordType } from '../../../shared/alm.js'
 import { statusesFor } from '../../../shared/records.js'
 
 const props = defineProps({ record:Object, section:{type:String,required:true} })
@@ -34,6 +35,7 @@ function reset(record) {
   Object.assign(form, {
     title: record?.title ?? '',
     status: record?.status ?? (decision ? 'pending' : 'draft'),
+    attributes:{...fieldDefaults(props.section),...record?.attributes},relations:[...(record?.relations ?? [])],change_reason:'',
     references:[...(record?.references ?? [])],
     rationale: record?.rationale ?? '',
     dependencies: [...(record?.dependencies ?? [])],
@@ -57,8 +59,8 @@ async function save() {
   try {
     const adr = base.value
     const saved = adr
-      ? await store.mutate('PATCH', '/records/' + adr.id, { ...form, revision: adr.revision })
-      : await store.mutate('POST', '/records', { ...form, section:props.section })
+      ? await store.mutate('PATCH', '/records/' + adr.id, { ...form, change_reason:form.change_reason || undefined, revision: adr.revision })
+      : await store.mutate('POST', '/records', { ...form, change_reason:form.change_reason || undefined, section:props.section })
     emit('saved', saved.id)
   } catch (issue) {
     error.value = issue.message
@@ -120,6 +122,13 @@ async function remove() {
           :placeholder="decision ? 'Context, alternatives and consequences' : 'Write the document in Markdown'"
         />
       </label>
+      <div class="fields"><label v-for="(spec,key) in recordType(section).fields" :key="key" class="field">{{spec.label}}
+        <select v-if="spec.choices" v-model="form.attributes[key]"><option v-for="v in spec.choices" :key="v" :value="v">{{v.replaceAll('_',' ')}}</option></select>
+        <input v-else-if="spec.type==='integer'" type="number" step="1" :min="spec.min" :max="spec.max" v-model.number="form.attributes[key]">
+        <input v-else-if="spec.type==='date'" type="date" v-model="form.attributes[key]"><input v-else-if="spec.type==='boolean'" type="checkbox" v-model="form.attributes[key]">
+        <textarea v-else v-model="form.attributes[key]" rows="2"/>
+      </label></div>
+      <label class="field" v-if="base">Reason for change<input v-model.trim="form.change_reason" maxlength="2000"></label>
       <fieldset v-if="choices.length">
         <legend>Depends on</legend>
         <label v-for="adr in choices" :key="adr.id" class="dependency-choice">
@@ -127,7 +136,7 @@ async function remove() {
           <span class="mono">{{ adr.id }}</span> {{ adr.title }}
         </label>
       </fieldset>
-      <ProjectReferences v-model="form.references" :source="base && 'record:' + base.id"/>
+      <ProjectReferences v-model="form.references" v-model:relations="form.relations" :source="base && 'record:' + base.id"/>
       <p v-if="error" class="error" role="alert">{{ error }}</p>
       <div v-if="confirming" class="remove-confirmation" role="group" aria-label="Confirm deletion">
         <p>Delete {{ base.id }}? Its history will stay in the journal.</p>

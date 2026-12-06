@@ -49,7 +49,7 @@ export async function withMcpWorkspace(root, identity, run, {catalog = createCat
         try {
           await storage.init(identity, {expectedBoardId, initialName, initialBoardId})
           const board = await catalog.remember(storage)
-          const service = createService(storage)
+          const service = createService(storage,{catalog})
           return await run({
             board,
             updateBoard:fields => service.mutate('board','update',null,fields,identity),

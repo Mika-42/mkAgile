@@ -1,6 +1,6 @@
 # Records and sections
 
-Open **Records** to choose one of the built-in sections.
+Open **Records** and select a category or search by name or prefix. The Engineering category contains the following document sections. Individual requirements, test cases, risks and other structured record types also have their own IDs and revisions. [Lifecycle catalog and examples](lifecycle.md)
 
 | Section | What to record |
 | --- | --- |

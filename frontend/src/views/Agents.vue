@@ -2,6 +2,8 @@
 import { computed, ref, watch } from 'vue'
 import { Bot, ChevronRight, Pencil, Plus, Trash2, UserRound, X } from 'lucide-vue-next'
 import { useWorkspace } from '../store.js'
+import { permissions, roleOptions } from '../../../shared/alm.js'
+import ActivityFeed from '../components/ActivityFeed.vue'
 import { summarize } from '../../../shared/reporting.js'
 import '../components/workspace-views.css'
 
@@ -11,7 +13,7 @@ const form = ref(null)
 const editingId = ref('')
 const busy = ref(false)
 const error = ref('')
-const assignment = ref('')
+const assignment = ref(''), issued=ref('')
 const selected = computed(() => store.agents.find(agent => agent.id === selectedId.value))
 const assigned = computed(() => store.tasks.filter(task => task.assignee === selectedId.value))
 const unassigned = computed(() => store.tasks.filter(task => !task.assignee && !task.claim))
@@ -22,6 +24,7 @@ watch(() => store.agents.map(agent => agent.id), ids => {
 }, { immediate: true })
 
 function select(agent) {
+  issued.value=''
   selectedId.value = agent.id
   form.value = null
   error.value = ''
@@ -30,6 +33,7 @@ function select(agent) {
 function openForm(agent) {
   editingId.value = agent?.id ?? ''
   form.value = agent ? { ...agent, skills: agent.skills.join(', ') } : {id:'',name:'',description:'',color:'#178168',skills:'',max_concurrent_tasks:1}
+  form.value={kind:'agent',roles:[],permissions:['read','write'],available:true,weekly_capacity:null,responsibilities:'',model:'',...form.value}
   error.value = ''
 }
 async function perform(operation) {
@@ -41,6 +45,7 @@ async function perform(operation) {
 function save() {
   return perform(async () => {
     const values = { ...form.value, skills: form.value.skills.split(',').map(skill => skill.trim()).filter(Boolean) }
+    if(values.weekly_capacity==='') values.weekly_capacity=null
     const id = values.id
     if (editingId.value) delete values.id
     await store.mutate(editingId.value ? 'PATCH' : 'POST', editingId.value ? '/agents/' + encodeURIComponent(id) : '/agents', values)
@@ -86,6 +91,12 @@ function assign() {
             <label class="field">Name<input v-model.trim="form.name" required placeholder="Backend engineer"></label>
             <label class="field wide">Description<textarea v-model="form.description" rows="2"/></label>
             <label class="field wide">Skills (comma-separated)<input v-model="form.skills" placeholder="node, testing"></label>
+            <label class="field">Resource type<select v-model="form.kind"><option value="agent">AI agent</option><option value="human">Human</option></select></label>
+            <label class="field" v-if="form.kind==='agent'">Model<input v-model="form.model"></label>
+            <label class="field">Weekly capacity (hours)<input type="number" min="0" max="168" step="any" v-model.number="form.weekly_capacity"></label>
+            <label class="field">Responsibilities<input v-model="form.responsibilities"></label><label><input type="checkbox" v-model="form.available"> Available for assignments</label>
+            <fieldset><legend>Roles</legend><label v-for="role in roleOptions" :key="role"><input type="checkbox" :value="role" v-model="form.roles">{{role}} </label></fieldset>
+            <fieldset><legend>MCP permissions</legend><label v-for="p in permissions" :key="p"><input type="checkbox" :value="p" v-model="form.permissions">{{p}} </label></fieldset>
             <label class="field">Maximum concurrent claims<input type="number" min="1" step="1" required v-model.number="form.max_concurrent_tasks"></label>
             <label class="field">Agent color<input type="color" v-model="form.color"></label>
           </div>
@@ -104,6 +115,10 @@ function assign() {
           <h3>Assigned tasks</h3>
           <button v-for="task in assigned" :key="task.id" class="assigned-task" @click="store.openTask(task)"><span>{{task.title}}</span><small>{{columns[task.status] || task.status}}</small></button>
           <p v-if="!assigned.length" class="muted micro">No tasks assigned.</p>
+          <div class="stack"><p>{{selected.kind || 'agent'}} · {{selected.available===false?'Unavailable':'Available'}} · {{selected.weekly_capacity ?? '—'}} hours/week</p>
+            <p v-if="selected.responsibilities">{{selected.responsibilities}}</p><button class="minor-action" @click="perform(async()=>{issued=(await store.mutate('POST','/alm/agents/'+selected.id+'/credential',{})).credential})">Issue or rotate MCP credential</button>
+            <label v-if="issued" class="field">Credential shown once<input readonly :value="issued" @focus="$event.target.select()"></label>
+            <details><summary>Resource activity</summary><ActivityFeed :actor="selected.id" :calls="true"/></details></div>
           <form v-if="unassigned.length" class="actions" @submit.prevent="assign"><select v-model="assignment" aria-label="Unassigned task" required><option value="">Select an unassigned task</option><option v-for="task in unassigned" :key="task.id" :value="task.id">{{task.title}}</option></select><button class="minor-action" :disabled="!assignment || busy">Assign task</button></form>
           <p v-if="error" class="error" role="alert">{{error}}</p>
         </div>

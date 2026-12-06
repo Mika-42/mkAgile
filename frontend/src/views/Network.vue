@@ -3,6 +3,7 @@ import { computed, nextTick, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Download, ArrowUpRight, ZoomIn, ZoomOut, Share2 } from 'lucide-vue-next'
 import { layoutNetwork } from '../lib/networkLayout.js'
+import { relationTypes } from '../../../shared/alm.js'
 import { useProjectReport } from '../lib/useProjectReport.js'
 import { useWorkspace } from '../store.js'
 import '../components/workspace-views.css'
@@ -16,7 +17,7 @@ const search = ref(''),
   relation = ref(''),
   zoom = ref(1),
   canvas = ref(null)
-const colors = { task: '#3577af', record: '#956223', template: '#8263ac', guide: '#368676' }
+const colors = { standard:'#9b685a', task: '#3577af', record: '#956223', template: '#8263ac', guide: '#368676' }
 const guide = ref(''),
   guideError = ref('')
 watch(
@@ -63,6 +64,7 @@ function neighbor(edge) {
   return byKey.value.get(edge.source === selected.value.key ? edge.target : edge.source)
 }
 function action(edge) {
+  if (!['references','depends_on'].includes(edge.relation)) return (edge.source === selected.value.key ? '→ ' : '← ')+edge.relation.replaceAll('_',' ')
   if (edge.source === selected.value.key) return edge.relation === 'depends_on' ? 'Depends on' : 'References'
   return edge.relation === 'depends_on' ? 'Required by' : 'Referenced by'
 }
@@ -153,8 +155,7 @@ function download() {
             <label
               >Connection<select v-model="relation">
                 <option value="">All connections</option>
-                <option value="depends_on">Dependencies</option>
-                <option value="references">References</option>
+                <option v-for="r in relationTypes" :value="r" :key="r">{{ r.replaceAll('_',' ') }}</option>
               </select></label
             >
             <div class="zoom-tools">
@@ -175,7 +176,7 @@ function download() {
             >
               <defs>
                 <marker
-                  v-for="r in ['depends_on', 'references']"
+                  v-for="r in relationTypes"
                   :id="'arrow-' + r"
                   :key="r"
                   viewBox="0 0 8 8"
@@ -256,6 +257,7 @@ function download() {
                 {{ selected.rationale || selected.blocked_reason }}
               </p>
               <p v-for="warning in selected.warnings" :key="warning">{{ warning }}</p>
+              <RouterLink v-if="store.modules.impact !== false" :to="{path:'/lifecycle',query:{view:'impact',key:selected.key}}">Analyze impact</RouterLink>
               <button v-if="selected.type === 'task'" class="minor-action" @click="store.openTask(selected)">
                 Open task<ArrowUpRight :size="14" />
               </button>
@@ -285,6 +287,7 @@ function download() {
           </div>
         </aside>
       </div>
+      <details class="panel panel-body"><summary>Cycles ({{graph.cycles.length}}) and orphans ({{graph.orphans.length}})</summary><div v-for="field in ['cycles','orphans']" :key="field"><h3>{{field}}</h3><button v-for="key in graph[field]" :key="key" class="text-action" @click="select(key)">{{byKey.get(key)?.title ?? key}}</button></div></details>
       <details v-if="graph.unresolved.length" class="panel panel-body">
         <summary>Unresolved links ({{ graph.unresolved.length }})</summary>
         <p v-for="e in graph.unresolved" :key="e.source + e.target">{{ e.source }} → {{ e.target }}</p>

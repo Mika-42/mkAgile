@@ -30,6 +30,7 @@ export function defaultTemplates() {
 
 // SHA-256 of previously shipped guides. Preserve locally edited guides.
 export const previousGuideRevisions = new Set([
+  '1a74fed111ccf3ae0e0f791b487d2be3aedf57cc907e9f14f41de1bf805b740d',
   'ee517471bd6e1eb07e7be8c21ad3bdf7074998ab626fe493b9639d6e2d74c931',
   '63b8efedbd57970401f611e5b245594fb40cbfa2e61ac4b13cea5c0405eee202',
   '026dec0bc010ae77bb772e2b267054663c108506148f02c5364a074b7d8a540d',
@@ -86,6 +87,20 @@ For an ADR, explain each decision status change with a rationale.
 Link prerequisites by their record IDs. Query history_list with type "record"
 and the document ID to see who changed it and what they edited.
 
+## Lifecycle planning
+
+Use alm_catalog to discover this project's enabled modules and structured
+record fields. Store an individual requirement as REQ and a test case as
+TC. Use a typed implements relation from a design or implementation task
+to the requirement, and verifies from the test case to the requirement.
+Use traceability_get for coverage, impact_analyze for affected elements
+and context_build for the selected task. Capture observed results as TR.
+Read risk_register, compliance_get, release_list and resource_workload
+when planning their respective work. Reuse catalog standards by their
+stable standard key. Separate authorship, review and approval when
+publishing controlled documents. Use document_compare for changes and
+baseline_create for a fixed set of revisions.
+
 ## Claim, implement and review
 
 1. Look up your registered ID with agent_list.
@@ -104,9 +119,10 @@ and the document ID to see who changed it and what they edited.
 6. If blocked, use task_block with your token and the reason.
    To relinquish unstarted work use task_release with your token.
 7. Submit implemented and tested work with task_submit and your token.
-   Submission releases the claim. The supervisor reviews the result and approves
-   or rejects with a reason. Approve your own work only with explicit supervisor
-   authorization. Select another available task after submission.
+   Submission releases the claim. With independent approval enabled a different
+   developer implements the task, a reviewer uses task_review with a rationale,
+   and a fourth participant uses task_approve. Use task_reject for changes.
+   Select another available task after submission.
 
 To direct repository-level tools here, add a reference such as
 “Read and follow .kanban/AGENTS.md for task coordination” to the repository's

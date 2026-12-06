@@ -1,16 +1,57 @@
 ---
 name: plan-kanban
-description: Find or create a named MKanban board and turn a project brief into persisted tasks, acceptance criteria and dependencies. Use this when asked to plan a project in MKanban.
+description: Find or create an MKanban board, persist an actionable ALM plan, and trace tasks to requirements, design, tests, risks and releases through MCP.
 user-invocable: true
 ---
 
 # Plan a project in MKanban
 
-Use the MKanban MCP tools directly. The user can open the live interface during or after planning. Planning works with the UI closed.
+Use the local MKanban MCP connection. The host can run `mkanban mcp` from any directory while the web interface is closed. DeepSeek Harness may expose tools as `mcp__mkanban__board_resolve` and `mcp__mkanban__plan_apply`.
 
-1. Read the brief and relevant project files in the host session. Use the board name or ID supplied by the user. For a new project with no board name, derive a recognizable name from the brief or repository. If the goal is missing, ask for it.
-2. Discover the tools in the host. DeepSeek Harness exposes names such as `mcp__mkanban__board_resolve` and `mcp__mkanban__plan_apply`. On the global connection, call `board_resolve` with the name or ID. Use `board_list` to see candidates. When the user names a project in the library, use `project_list` to find its `project_id` and pass that ID on `board_resolve` and `board_create`. If a board for the project needs creating and the lookup returns `BOARD_NOT_FOUND`, call `board_create` with the chosen name. On a connection pinned to one board, use `workspace_status` to confirm that board matches the request. If several boards match or an existing board is unavailable, confirm the intended board before making changes.
-3. Keep the returned `board_id` and send it on every workspace call, including `workspace_status`, `task_list`, `plan_apply` and `history_list`. Check diagnostics and existing tasks. Consult project_graph and record_section_list for related documents and blockers. Reuse existing prerequisite IDs where appropriate. The code checkout and the board can live in different places.
-4. Break down the brief into deliverables, integration work and verification. Give each task a clear title, an objective and testable checkboxes under “## Acceptance Criteria”. Choose a stable `plan_id` and task keys. Call `plan_apply` with the board ID, tasks, `depends_on` for prerequisite keys and `dependencies` for existing task IDs. When the brief supplies milestones or estimates, include start_date, due_date and story_points. Link an ADR or architecture document with references using its typed key from project_graph. Supply your worker name as `as_actor` and use the board's default initial column unless another is requested.
-5. On a partial write or lost result, inspect the board and retry with the same plan_id and keys. Existing planned tasks keep their local edits. To revise one intentionally, read its latest revision and use task_update.
-6. Verify the returned mapping. Report the board name, board ID and created or reused tasks. The user can open it from any terminal with `mkanban --board "<board name>"`. Claim and implement work only when requested.
+## Select the board
+
+1. Read the brief and relevant project files. Use the supplied board name or ID. For a new board without a name, derive one from the project. Ask for the objective if the brief has none.
+2. On the global connection, look up a named project with `project_list`. If the brief calls for a new project, use `project_create` once. Call `board_resolve` with the board reference and the selected `project_id` when applicable. On `BOARD_NOT_FOUND`, use `board_create` with the chosen name and project. Use `board_list` to resolve ambiguity before writing. On a pinned connection, confirm the board using `workspace_status`.
+3. Send that `board_id` on every workspace call. Read diagnostics, `task_list` and `alm_catalog`. The catalog lists enabled modules, the five record categories and each section’s structured fields. For older boards served by an earlier release, discover the available tools with `tools/list`. Use only the enabled modules. Protected boards use the host-provided board credential. Protected project or portfolio operations use the separate catalog credential. Keep credentials and reservation tokens out of Markdown, comments and reports.
+
+## Build and persist the plan
+
+1. Search `record_list` by section and title. Reuse an existing item when it represents the same work. Use an SRS for the requirements document, REQ for each independently verifiable requirement, SAD for architecture, SDD for detailed design, and ADR for a decision with its rationale. A TC defines one test case. A TR records an actual test outcome.
+2. Use `record_create` for documents or entities called for by the brief. Pass the section, title, Markdown body and any structured `attributes` discovered in `alm_catalog`. Keep the returned IDs. On an uncertain result, look up the record before retrying. Record numbers are assigned by the board.
+3. Break work into atomic tasks with an objective, testable Markdown checkboxes under `## Acceptance Criteria`, a priority, an estimate in `story_points` and explicit prerequisites. State assumptions behind estimates. Preserve any supplied dates. Keep column, lifecycle status, sprint, epic, feature and release as independent fields.
+4. Save the tasks with `plan_apply`, a stable `plan_id` and stable task keys. Use `depends_on` for keys in this plan and `dependencies` for existing task IDs. Set `relations` to connect implementation tasks and tests to existing records. Replace the illustrative record ID below with the one returned by this board.
+
+```json
+{
+  "plan_id": "offline-export",
+  "tasks": [
+    {
+      "key": "write-export",
+      "title": "Export a board as Markdown",
+      "body": "## Acceptance Criteria\n- [ ] Export succeeds with the network disconnected.",
+      "priority": "high",
+      "story_points": 3,
+      "relations": [{ "type": "implements", "target": "record:REQ-0001" }]
+    },
+    {
+      "key": "check-export",
+      "title": "Verify the offline export",
+      "body": "## Acceptance Criteria\n- [ ] Compare the exported cards and links with the source board.",
+      "type": "test",
+      "priority": "high",
+      "story_points": 2,
+      "depends_on": ["write-export"]
+    }
+  ]
+}
+```
+
+5. Pass the board ID with the example payload. On `PARTIAL_PLAN` or a lost result, inspect the board and retry with the same plan ID and keys. Read the latest revision before using `task_update` or `record_update`. Use `change_reason` to explain substantive edits. On `REVISION_CONFLICT`, reconcile the current version first.
+
+## Trace and verify
+
+- For each verification case, link the TC to the requirement with `verifies`. Link a TR to its TC with `verifies` and record the observed outcome and evidence. Use `traceability_get` to check implementation, test coverage and verification separately.
+- For risk work, link mitigating tasks to a RISK with `mitigates` and inspect `risk_register`. For compliance work, find the shared standard with `standard_list` and reference its stable key from a COMPL record. Attach evidence using an EVID or TR record.
+- Use `context_build` on a task key to retrieve relevant documents and dependencies. Use `impact_analyze` before changing a linked requirement or design. `gantt_get`, `release_list`, `progress_get` and `dashboard_get` report the current plan and its delivery indicators.
+- When implementation is requested, reserve the task using `task_claim` or `claim_next`, retain the lease token and call `task_submit` with the results. When independent approval is enabled, the creator hands the task to a different developer. A reviewer calls `task_review` with a rationale, then a different approver calls `task_approve`. Use the credential for your own role and leave the next step for its owner. When document approval is requested, use `document_submit`, `document_review` and `document_approve` with the current revision, reason and the appropriate independent identities. Use `document_compare` and `baseline_create` when a review or release needs a pinned version.
+- Report the board name and ID, tasks created or reused, and outstanding coverage or approval gaps. The user can open the same board with `mkanban --board "<board name>"` or find it via `mkanban projects`.

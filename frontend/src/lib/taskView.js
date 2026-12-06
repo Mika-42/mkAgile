@@ -15,13 +15,13 @@ export function isOverdue(task, board) {
 }
 
 export function useTaskFilters(store) {
-  const defaults = { search: '', assignee: '', priority: '', type: '', tag: '', sprint: '', status: '', overdue: false, available: false, blocked: false, unassigned: false }
+  const defaults = { search: '', assignee: '', priority: '', type: '', tag: '', sprint: '', lifecycle_status:'', epic_id:'', feature_id:'', release_id:'', parent_id:'', status: '', overdue: false, available: false, blocked: false, unassigned: false }
   const filters = reactive({ ...defaults })
   const selected = computed(() => Object.entries(filters).filter(([key, value]) => key !== 'search' && value).length)
   const filtered = computed(() => store.tasks.filter(task => {
     const query = filters.search.trim().toLowerCase()
     if (query && ![task.title, task.id, task.body].some(value => value.toLowerCase().includes(query))) return false
-    if (['assignee', 'priority', 'type', 'status', 'sprint'].some(key => filters[key] && task[key] !== filters[key])) return false
+    if (['assignee', 'priority', 'type', 'status', 'sprint','lifecycle_status','feature_id','release_id','epic_id','parent_id'].some(key => filters[key] && task[key] !== filters[key])) return false
     if (filters.tag && !task.tags.includes(filters.tag)) return false
     if (filters.overdue && !isOverdue(task, store.board)) return false
     if (filters.unassigned && task.assignee) return false
