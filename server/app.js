@@ -69,7 +69,7 @@ export function createApp({storage, service, events, mcp, catalog, pool}) {
   }
   app.use('/api', (_req, _res, next) => next(fail(404, 'NOT_FOUND', 'Unknown API endpoint.')))
   app.use(express.static(dist, {index: 'index.html', dotfiles: 'deny'}))
-  app.get(/^\/(?:projects|overview|kanban|board|gantt|progress|network|agents|tasks|records(?:\/[A-Z][A-Z0-9]*)?|history|settings)?\/?$/, (_req, res) =>
+  app.get(/^\/(?:projects|overview|kanban|board|gantt|progress|network|lifecycle|agents|tasks|records(?:\/[A-Z][A-Z0-9]*)?|history|settings)?\/?$/, (_req, res) =>
     res.sendFile('index.html', {root: dist}))
   app.use(handleError)
   return app
@@ -78,6 +78,7 @@ export function createApp({storage, service, events, mcp, catalog, pool}) {
 function registerWorkspace(app,{storage,service,events}) {
   app.get('/api/events', events.connect)
   app.get('/api/guide', asyncHandler(async (_req,res) => res.json({body:await storage.readGuide()})))
+  app.get('/api/alm/:report', asyncHandler(async (req,res) => res.json(await service.report(req.params.report,req.query))))
   app.get('/api/graph', asyncHandler(async (_req,res) => res.json(await service.graph())))
   app.get('/api/progress', asyncHandler(async (req,res) => res.json(await service.progress(req.query))))
   app.get('/api/history', asyncHandler(async (req,res) => res.json(await service.history(req.query))))
@@ -96,7 +97,7 @@ function registerWorkspace(app,{storage,service,events}) {
   read('workspace/diagnostics', s => ({diagnostics: s.diagnostics}))
   read('board', s => s.board)
   read('sections', s => ({sections:s.board.record_sections}))
-  read('gantt', s => scheduleFor(s.tasks))
+  read('gantt', s => scheduleFor(s.tasks,s.records))
   read('board/columns', s => ({columns:s.board.columns}))
   read('board/columns/:id', (s, req) => find(s.board.columns,req.params.id))
   read('records', (s,req) => ({records:s.records.filter(r => !req.query.section || r.section === req.query.section)}))
@@ -127,6 +128,11 @@ function registerWorkspace(app,{storage,service,events}) {
       res.status(action === 'create' ? 201 : 200).json(value)
     }))
   }
+  mutation('patch','alm/configure','alm','configure')
+  mutation('post','alm/agents/:id/credential','alm','credential')
+  mutation('post','alm/standards/:id/share','alm','share')
+  mutation('post','alm/baselines','alm','baseline')
+  for (const action of ['submit','review','approve','obsolete','reopen']) mutation('post','records/:id/' + action,'records',action)
   mutation('post', 'board/columns/:id/move', 'columns', 'move')
   mutation('patch', 'board', 'board', 'update')
   mutation('post', 'tasks/claim-next', 'tasks', 'claim-next')
@@ -136,7 +142,7 @@ function registerWorkspace(app,{storage,service,events}) {
     mutation('patch', route + '/:id', resource, 'update')
     mutation('delete', route + '/:id', resource, 'delete')
   }
-  for (const action of ['move', 'claim', 'renew', 'release', 'submit', 'block', 'approve', 'reject', 'recover', 'resolve']) {
+  for (const action of ['move', 'claim', 'renew', 'release', 'submit', 'block', 'review', 'approve', 'reject', 'recover', 'resolve']) {
     mutation('post', 'tasks/:id/' + action, 'tasks', action)
   }
 }

@@ -93,6 +93,19 @@ export function describeState(raw, workspace, agentId, now = Date.now()) {
   const columns = new Map((raw.board?.columns || []).map(column => [column.id, column]))
   const agents = new Map(raw.agents.map(agent => [agent.id, agent]))
   const { byId, dependents, cycles } = dependencyGraph(raw.tasks)
+  const blocking = new Map(raw.tasks.map(t => [t.id,[]]))
+  const docs = new Map([...(raw.records ?? []).map(r=>['record:'+r.id,r]),...raw.tasks.map(t=>['task:'+t.id,t])])
+  for (const [source,doc] of docs) for (const link of doc.relations ?? []) {
+    if (link.type==='blocks' && link.target.startsWith('task:')) blocking.get(link.target.slice(5))?.push(source)
+    if (link.type==='depends_on' && source.startsWith('task:')) blocking.get(doc.id)?.push(link.target)
+  }
+  const done = key => {
+    const doc=docs.get(key)
+    if(!doc)return false
+    if(key.startsWith('task:'))return columns.get(doc.status)?.kind==='completed'
+    if(doc.section==='RISK')return doc.attributes?.state==='closed'
+    return ['adopted','published','archived'].includes(doc.status)
+  }
   const diagnostics = [...raw.diagnostics]
   const warnings = new Map()
   const structurallyBlocked = new Set()
@@ -144,13 +157,17 @@ export function describeState(raw, workspace, agentId, now = Date.now()) {
     }
     for (const message of messages) diagnostics.push({ file: `tasks/${task.id}.md`, message })
     const criteria = acceptanceCriteria(task.body)
-    const blocked = Boolean(column?.kind === 'blocked' || task.blocked_reason || waiting || structurallyBlocked.has(task.id))
+    const barriers=blocking.get(task.id)
+    const outstanding=barriers.filter(key=>!done(key))
+    const blocked = Boolean(outstanding.length || column?.kind === 'blocked' || task.blocked_reason || waiting || structurallyBlocked.has(task.id))
     const worker = agentId || task.assignee
-    const room = !worker || (agents.has(worker) && (activeClaims.get(worker) || 0) < agents.get(worker).max_concurrent_tasks)
+    const room = !worker || (agents.has(worker) && agents.get(worker).available !== false && (activeClaims.get(worker) || 0) < agents.get(worker).max_concurrent_tasks)
     const available = Boolean(column?.claimable && !task.claim && !blocked && activeRoom && room
+      && !(raw.board.alm?.separate_approval && worker && task.creator === worker)
       && (!agentId || !task.assignee || task.assignee === agentId))
     const progress = column?.kind === 'completed' ? 100 : criteria.total ? Math.round(100 * criteria.done / criteria.total) : 0
-    return { ...publicTask(task), available, blocked, expired: Boolean(task.claim && Date.parse(task.claim.expires_at) <= now),
+    return { lifecycle_status:'open', ...publicTask(task), blocking_sources:outstanding,
+      schedule_dependencies:[...new Set([...task.dependencies,...barriers.filter(k=>k.startsWith('task:')).map(k=>k.slice(5))])], available, blocked, expired: Boolean(task.claim && Date.parse(task.claim.expires_at) <= now),
       progress, criteria, dependents: dependents.get(task.id), warnings: messages }
   })
   const journal = raw.records ?? []
@@ -166,7 +183,7 @@ export function describeState(raw, workspace, agentId, now = Date.now()) {
     if (!sections.some(s => s.id === section)) diagnostics.push({file, message:'Unknown record section ' + section})
     return {...adr, section, dependents:links.dependents.get(adr.id)}
   }).sort((a,b) => b.id.length - a.id.length || b.id.localeCompare(a.id))
-  return { ...raw, board:raw.board && {...raw.board, record_sections:sections}, workspace, tasks, records, diagnostics }
+  return { ...raw, agents:raw.agents.map(({credential_hash,...agent}) => agent), board:raw.board && {...raw.board, record_sections:sections}, workspace, tasks, records, diagnostics }
 }
 
 export function comparePosition(left, right) {

@@ -1,11 +1,11 @@
+import { validateAttributes, validateDimensions, validateProfile, validateRelations, validateSectionCategory } from '../alm-validation.js'
+import { error, isDate } from './values.js'
 import matter from 'gray-matter'
 import yaml from 'js-yaml'
 import { createHash } from 'node:crypto'
 import { recordIdPattern, sectionIdPattern, originalDefaultSections, sectionOf, statusesFor, referencePattern } from '../../shared/records.js'
 
-export function error(status, code, message, details) {
-  return Object.assign(new Error(message), { status, code, details })
-}
+export { error, isDate } from './values.js'
 
 function requireField(condition, message) {
   if (!condition) throw error(422, 'INVALID_METADATA', message)
@@ -26,11 +26,7 @@ export function validateId(id) {
   return id
 }
 
-export function isDate(value) {
-  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false
-  const time = Date.parse(value)
-  return Number.isFinite(time) && new Date(time).toISOString().slice(0, 10) === value
-}
+
 
 function utc(value) {
   return typeof value === 'string' && /^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|\+00:00)$/.test(value)
@@ -69,6 +65,7 @@ export function validateBoard(board) {
   const sections = board.record_sections ?? originalDefaultSections
   requireField(Array.isArray(sections) && sections.every(s => record(s) && typeof s.id === 'string' &&
     sectionIdPattern.test(s.id) && filled(s.name) && typeof s.description === 'string'), 'Invalid record section.')
+  for (const section of sections) validateSectionCategory(section.category)
   uniqueIds(sections, 'section')
   requireField(originalDefaultSections.every(({id}) => sections.some(s => s.id === id)), 'Keep the ADR and SAD sections.')
   requireField(board.default_claim_minutes == null || positiveInt(board.default_claim_minutes), 'default_claim_minutes must be a positive integer.')
@@ -91,6 +88,7 @@ export function validateAgents(agents) {
   requireField(Array.isArray(agents) && agents.every(record), 'agents must be an array of objects.')
   uniqueIds(agents, 'agent')
   for (const agent of agents) {
+    validateProfile(agent)
     requireField(filled(agent.name) && color(agent.color), 'Invalid agent name or color.')
     requireField(agent.description == null || typeof agent.description === 'string', 'Invalid agent description.')
     requireField(strings(agent.skills) && positiveInt(agent.max_concurrent_tasks), 'Invalid agent skills or concurrency limit.')
@@ -101,6 +99,7 @@ export function validateAgents(agents) {
 export function validateTask(task) {
   validateTree(task)
   requireField(record(task), 'Task metadata must be an object.')
+  validateDimensions(task)
   validateId(task.id)
   validateId(task.status)
   validateReferences(task.references)
@@ -135,6 +134,8 @@ export function validateRecord(adr) {
   validateTree(adr)
   requireField(record(adr) && recordIdPattern.test(validateId(adr.id)), 'Expected a record ID such as ADR-0001 or SAD-0001.')
   const section = sectionOf(adr)
+  validateAttributes(section, adr.attributes)
+  validateRelations(adr.relations)
   requireField(section === adr.id.split('-')[0], 'The section must match the record ID.')
   requireField(filled(adr.title), 'Provide a record title.')
   requireField(!('dependents' in adr), 'dependents is computed from other records.')

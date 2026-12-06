@@ -120,7 +120,7 @@ function summary(entry) {
         <div class="byline">
           <span class="source">{{ labels[entry.source] || entry.source }}</span
           ><span>{{ entry.actor }}</span
-          ><code v-if="entry.changes.length">{{ entry.operation }}</code>
+          ><span v-if="entry.reason">{{entry.reason}}</span><code v-if="entry.changes.length">{{ entry.operation }}</code>
         </div>
       </summary>
       <div class="entry-details">

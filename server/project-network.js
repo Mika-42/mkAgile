@@ -1,6 +1,8 @@
+import { dimensionSections, isStandardSection, recordType } from '../shared/alm.js'
+import { dependencyGraph } from './graph.js'
 import MarkdownIt from 'markdown-it'
 import { linkedFile, wikiLinks, wikiTarget } from '../shared/markdown-links.js'
-import { sectionOf } from '../shared/records.js'
+import { sectionOf, sectionsFor } from '../shared/records.js'
 import { error, validateReferences } from './filesystem/metadata.js'
 
 function documents(state) {
@@ -16,6 +18,7 @@ export function checkReferences(state, source, references) {
   if (!references?.length) return
   const keys = new Set(documents(state).map(({ type, item }) => type + ':' + item.id))
   keys.add('guide:AGENTS')
+  for (const standard of state.shared_standards ?? []) keys.add('standard:' + standard.id)
   for (const key of references) {
     if (key === source || !keys.has(key))
       throw error(
@@ -28,7 +31,8 @@ export function checkReferences(state, source, references) {
 
 export function requireNoReferences(state, target) {
   for (const { type, item, references = item.references } of documents(state)) {
-    if (Array.isArray(references) && references.includes(target))
+    if (references?.includes(target) || item.relations?.some(r => r.target === target) ||
+        item.parent_id && 'task:' + item.parent_id === target || Object.keys(dimensionSections).some(k => item[k] && 'record:' + item[k] === target))
       throw error(409, 'REFERENCED_DOCUMENT', 'Remove the reference from ' + type + ':' + item.id + ' first.')
   }
 }
@@ -55,6 +59,7 @@ function markdownTargets(body, file, byId) {
 
 export function projectNetwork(state, boardId, guide) {
   const columns = new Map((state.board?.columns ?? []).map((column) => [column.id, column]))
+  const definitions = new Map(sectionsFor(state.board).map(s => [s.id,s]))
   const nodes = [],
     sources = [],
     edges = [],
@@ -62,12 +67,14 @@ export function projectNetwork(state, boardId, guide) {
   const byId = new Map()
   for (const { type, item, references = item.references } of [
     ...documents(state),
+    ...(state.shared_standards ?? []).map(item => ({ type:'standard', item })),
     { type: 'guide', item: { id: 'AGENTS', title: 'Workspace guide', body: guide } }
   ]) {
     const { id } = item
     const key = type + ':' + id
     const path = type === 'guide' ? 'AGENTS.md' : type + 's/' + id + '.md'
     const node = { key, type, id, path, title: item.title || item.metadata?.title || id }
+    if (type === 'standard') Object.assign(node, { path:null, section:item.section, available:item.available, revision:item.revision, board_id:item.board_id, record_id:item.record_id })
     if (type === 'task')
       Object.assign(node, {
         status: item.status,
@@ -86,6 +93,8 @@ export function projectNetwork(state, boardId, guide) {
     if (type === 'record')
       Object.assign(node, {
         section: sectionOf(item),
+        entity_kind: isStandardSection(definitions.get(sectionOf(item))) ? 'standard' : recordType(sectionOf(item)).kind,
+        ...(item.section === 'TR' ? {outcome:item.attributes?.outcome,executed_on:item.attributes?.executed_on ?? item.updated_at} : {}),
         status: item.status,
         rationale: item.rationale ?? '',
         revision: item.revision
@@ -93,7 +102,7 @@ export function projectNetwork(state, boardId, guide) {
     nodes.push(node)
     if (!byId.has(id)) byId.set(id, [])
     byId.get(id).push(key)
-    sources.push({ node, item, references })
+    if (type !== 'standard') sources.push({ node, item, references })
   }
   const known = new Set(nodes.map((n) => n.key))
   for (const { node, item, references } of sources) {
@@ -112,9 +121,22 @@ export function projectNetwork(state, boardId, guide) {
     }
     for (const id of item.dependencies ?? []) add(node.type + ':' + id, 'depends_on', 'metadata')
     for (const target of Array.isArray(references) ? references : []) add(target, 'references', 'metadata')
+    for (const link of item.relations ?? []) add(link.target, link.type, 'metadata')
+    if (node.type === 'task') {
+      if (item.parent_id) add('task:' + item.parent_id, 'derives_from', 'metadata')
+      for (const field of Object.keys(dimensionSections)) if (item[field]) add('record:' + item[field], 'implements', 'metadata')
+    }
     for (const target of markdownTargets(item.body ?? '', node.path, byId))
       add(target, 'references', 'markdown')
   }
   nodes.sort((a, b) => a.key.localeCompare(b.key))
-  return { schema_version: 1, board_id: boardId, name: state.board?.name, nodes, edges, unresolved }
+  const touched = new Set(edges.flatMap(edge => [edge.source, edge.target]))
+  const prerequisites = new Map(nodes.map(node => [node.key, []]))
+  for (const edge of edges) {
+    if (['depends_on','derives_from','supersedes'].includes(edge.relation)) prerequisites.get(edge.source).push(edge.target)
+    if (edge.relation === 'blocks') prerequisites.get(edge.target).push(edge.source)
+  }
+  const { cycles } = dependencyGraph([...prerequisites].map(([id, dependencies]) => ({id, dependencies})))
+  return { schema_version: 1, board_id: boardId, name: state.board?.name, nodes, edges, unresolved,
+    cycles:[...cycles].sort(), orphans:nodes.filter(node => !touched.has(node.key)).map(node => node.key) }
 }

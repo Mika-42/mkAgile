@@ -15,6 +15,7 @@ import {
   Trash2,
   X
 } from 'lucide-vue-next'
+import PortfolioPanel from '../components/PortfolioPanel.vue'
 import { useWorkspace } from '../store.js'
 import '../components/workspace-views.css'
 
@@ -333,6 +334,7 @@ const tone = (id) => tones[parseInt(id.slice(-4), 16) % tones.length]
           {{ term ? 'Clear search' : 'Create a project' }}
         </button>
       </div>
+      <PortfolioPanel :projects="projects" :revision="catalog.revision" @saved="refresh"/>
       <details v-if="archived.length" class="archived">
         <summary>
           <Archive :size="16" />Archived boards ({{ archived.length }})<ChevronDown :size="14" />

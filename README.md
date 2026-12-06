@@ -2,6 +2,8 @@
 
 MKanban keeps named Kanban boards and their history in local Markdown and JSON files. An agent can find a board by name and turn a brief into tasks with its browser closed and its network offline. Open the board to watch changes live or review who changed each property.
 
+**Records** groups project management, engineering, quality, standards and knowledge. **Lifecycle** builds traceability, risk, release, resource, compliance and impact views from those files. Projects can share standards, select modules and capture document baselines. The same operations are available through MCP. [Lifecycle guide](docs/lifecycle.md)
+
 ## Install and run
 
 Use Node.js 22.12 or later and npm. From this source checkout:
@@ -18,7 +20,7 @@ For DeepSeek Harness, configure one stdio connection with command `mkanban` and 
 mkanban skill install
 ```
 
-In a project session, enter `/plan-kanban Plan the release from README.md on the Website board`. The agent finds or creates **Website**, then saves tasks, acceptance criteria and dependencies against its stable board ID. The same connection serves all your boards. [MCP guide and DeepSeek configuration](docs/mcp.md)
+In a project session, enter `/plan-kanban Plan the release from SPEC.md on the Website board and link tasks to requirements`. The agent finds or creates **Website**, then saves tasks, acceptance criteria, dependencies and requirement links against its stable board ID. It distinguishes an SRS specification from each testable requirement, and an SDD design from the tasks that implement it. The same connection serves all your boards. [MCP guide and DeepSeek configuration](docs/mcp.md)
 
 These commands find and open the board from any terminal.
 
@@ -35,7 +37,7 @@ The browser opens on 127.0.0.1:7331 by default. **Settings → MCP connection** 
 mkanban --workspace /path/to/project --port 8080 --no-open
 ```
 
-To distribute a local npm archive, run `npm pack` in the source checkout. Install it with `npm install -g ./mkanban-1.5.0.tgz`. The package ships the built interface, fonts and planning skill. After upgrading, run `mkanban skill install`, reconnect MCP in the host and restart any UI or HTTP listener from the previous version. Use version 1.5 or later for boards opened with this version, whose journal includes the workspace guide.
+To distribute a local npm archive, run `npm pack` in the source checkout. Install it with `npm install -g ./mkanban-1.6.0.tgz`. The package ships the built interface, fonts and planning skill. After upgrading, run `mkanban skill install`, reconnect MCP in the host and restart any UI or HTTP listener from the previous version. Use version 1.6 or later for boards using lifecycle entities, controlled approvals or board credentials.
 
 ## Projects and boards
 
@@ -56,7 +58,7 @@ Use the menu beside a project to rename or delete it. Deleting a project returns
 1. Open **Agents**, register a worker, and note its immutable ID. Skills describe the worker for humans.
 2. On **Kanban**, choose **Add task** in **To Do**. Give it a title and optionally select a template. Write acceptance checks in its Markdown body. Select dependencies in the editor.
 3. Run `mkanban task claim-next --agent WORKER --json` in the same workspace. Save the returned task ID and token. Use `mkanban task show ID --json` to retrieve the body, metadata and revision.
-4. After implementing and testing the task, run `mkanban task submit ID --token TOKEN --test-results "Results of your tests"`. The supervisor can approve the task from its detail panel. This unlocks tasks waiting for its completion.
+4. After implementing and testing the task, run `mkanban task submit ID --token TOKEN --test-results "Results of your tests"`. The supervisor can approve the task from its detail panel. When independent approval is enabled, a separate reviewer records a review before the final approval. This unlocks tasks waiting for its completion.
 
 On the board, choose **Add column** after the last column, enter a name and press Enter. Press Enter to add another column. Drag a column by its header to reorder the board. **New column** in the toolbar opens the same field on a wide board.
 

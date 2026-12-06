@@ -1,7 +1,7 @@
 <script setup>
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { PanelsTopLeft, Columns3, ChartNoAxesGantt, ListChecks, UsersRound, BookOpen, Network, ChartLine, Folders, Settings2, LayoutDashboard, ChevronRight, FolderClosed, Menu, X, History, TriangleAlert } from 'lucide-vue-next'
+import { Workflow, PanelsTopLeft, Columns3, ChartNoAxesGantt, ListChecks, UsersRound, BookOpen, Network, ChartLine, Folders, Settings2, LayoutDashboard, ChevronRight, FolderClosed, Menu, X, History, TriangleAlert } from 'lucide-vue-next'
 import { useWorkspace } from './store.js'
 import TaskEditor from './components/TaskEditor.vue'
 
@@ -11,7 +11,7 @@ const mobileNav = ref(false)
 const project = computed(() => store.board?.name || 'Workspace')
 const links = [
   ['Overview', LayoutDashboard], ['Kanban', Columns3], ['Gantt', ChartNoAxesGantt],
-  ['Tasks', ListChecks], ['Agents', UsersRound], ['Records', BookOpen], ['Network', Network], ['Progress', ChartLine], ['History', History], ['Settings', Settings2]
+  ['Tasks', ListChecks], ['Agents', UsersRound], ['Records', BookOpen], ['Lifecycle',Workflow], ['Network', Network], ['Progress', ChartLine], ['History', History], ['Settings', Settings2]
 ]
 const libraryPage = computed(() => route.name === 'Projects')
 watch(() => store.catalogOnly, only => { if (only && !libraryPage.value) router.replace('/projects') })

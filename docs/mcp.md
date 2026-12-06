@@ -40,7 +40,7 @@ For a URL-based connection, run `mkanban mcp --http` and keep it running. Use th
 
 The global listener works with every board and with the UI closed. An open UI also serves a board-specific URL under **Settings → MCP connection**, usually `http://127.0.0.1:7331/mcp`. Paste the full URL including `/mcp`. The root of the UI serves the web page. A loopback URL reaches the machine and network namespace running the Harness MCP client. For a container or a remote Harness, run MKanban alongside the client or provide a loopback port forward to it.
 
-Run `mkanban skill install` to install or update the bundled skill under `$DSH_HOME/skills` (default `~/.dsh/skills`). Reconnect the host after upgrading. Enter `/plan-kanban Plan the feature in SPEC.md on the Website board`. The agent finds or creates the board and calls `mcp__mkanban__plan_apply` with its ID. [Harness skill discovery](https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/skill/skill-filesystem/README.md) · [Harness MCP client](https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/mcp/mcp-client/README.md)
+Run `mkanban skill install` to install or update the bundled skill under `$DSH_HOME/skills` (default `~/.dsh/skills`). Reconnect the host after upgrading. Enter `/plan-kanban Plan the feature in SPEC.md on the Website board`. The agent finds or creates the board and calls `mcp__mkanban__plan_apply` with its ID. It can reuse SRS and SDD documents, link tasks to individual REQ records, and inspect gaps with `traceability_get`. The same instructions are available through the `plan_project` prompt. [Harness skill discovery](https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/skill/skill-filesystem/README.md) · [Harness MCP client](https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/mcp/mcp-client/README.md)
 
 ### Selecting a board
 
@@ -66,7 +66,8 @@ Inspect tools/list for the exact required fields, types and allowed values. Tool
 | project_history | Read catalog activity and before/after values using before/limit pagination. Board history continues to cover changes to a board’s name and content. |
 | workspace_status, board_update | Inspect configuration, counts, connectivity and diagnostics. Change project name, description, lease duration or ordered column IDs. |
 | plan_apply | Create a persisted plan of up to 200 tasks per call, with stable keys and prerequisites. Retry or extend a plan using the same plan_id. |
-| record_section_list, record_section_create, record_section_update, record_section_delete | Discover built-in sections (ADR, SAD, SDD, SRS), custom sections, statuses and counts. Add a prefix, rename a section, or remove an empty custom section. |
+| Lifecycle, document control and portfolio | Read or manage requirements, risks, verification, releases, permissions, shared standards, workflows and baselines. [Complete lifecycle tool table](lifecycle.md) |
+| record_section_list, record_section_create, record_section_update, record_section_delete | Discover the five categories, built-in and custom sections, statuses and counts. Add a prefix, rename a section, or remove an empty custom section. |
 | record_list, record_get | Filter documents by section, status and text. Read Markdown, references, revision, prerequisites and dependents. |
 | record_create, record_update, record_delete | Create or edit any section’s documents, link them to cards and records, or delete an unreferenced document. ADR status changes require a rationale. Use the last-read revision for edits and deletion. |
 | history_list | Query changes or include read-only tool calls and failed attempts using calls=true. Filter by entity, source, actor and cursor. |
@@ -80,7 +81,7 @@ Inspect tools/list for the exact required fields, types and allowed values. Tool
 | dependencies_get | Read graph edges, blocked state and warnings for one task or the workspace. |
 | claim_next, task_claim, task_renew, task_release | Select work atomically or reserve one task. Retain the returned token. Renew with both agent and token before expiration. |
 | task_submit, task_block | Send work to review with notes and test_results, or release a blocked task with its reason. |
-| task_approve, task_reject, task_recover, task_resolve | Supervisor workflow for review, feedback, expired leases and blockers. |
+| task_review, task_approve, task_reject, task_recover, task_resolve | Record the review rationale, approve, request changes, recover an expired lease or clear a blocker. Independent approval requires four distinct participants across creation, development, review and approval. |
 | agent_list, agent_get, agent_create, agent_update, agent_delete | Manage worker identities, skills, colors and concurrent reservation limits. |
 | template_list, template_get, template_create, template_update, template_delete | Manage Markdown bodies and metadata defaults. |
 
@@ -91,7 +92,7 @@ On the global connection, `board_create`, `board_list` and `board_resolve` accep
 1. Resolve the requested board by name. Include its returned board_id in each call below. Call workspace_status to verify its name and mode.
 2. Call claim_next with the board_id and `agent` set to `writer`. Keep the returned id, token and expires_at. A task assigned to a different worker cannot be claimed.
 3. Read task_get with that id. Change the task body with task_update using id, revision, body, agent and token. Supply the entire replacement Markdown body. Other fields can be omitted. To remove an assignment or schedule date, set that field to null.
-4. Call task_submit with id, token, notes and test_results. The supervisor reads the task and decides whether to approve or reject it.
+4. Call task_submit with id, token, notes and test_results. With independent approval enabled, a reviewer calls task_review with a rationale. A separate approver calls task_approve. A reviewer can send the work back with task_reject.
 
 Tools return a structuredContent object and its JSON text representation. Operation errors have isError set and include error.code and error.message. A REVISION_CONFLICT requires reading and reconciling the task. NO_AVAILABLE_TASK means no compatible claim is available. WORKSPACE_BUSY identifies an existing owner that could not be contacted or acquired in time. COORDINATOR_UPGRADE_REQUIRED asks for a one-time restart of a running pre-upgrade UI. After a lost write response, inspect the task or history before retrying.
 

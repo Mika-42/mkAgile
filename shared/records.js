@@ -1,3 +1,5 @@
+import { extraSections } from './alm.js'
+
 export const recordStatusLabels = { pending: 'Pending', adopted: 'Adopted', rejected: 'Rejected' }
 export const documentStatusLabels = { draft: 'Draft', published: 'Published', archived: 'Archived' }
 export const recordStatuses = [...Object.keys(recordStatusLabels), ...Object.keys(documentStatusLabels)]
@@ -22,7 +24,8 @@ export const defaultSections = [
     id: 'SRS',
     name: 'Software requirements specifications',
     description: 'Functional requirements, quality requirements and acceptance criteria.'
-  }
+  },
+  ...extraSections
 ]
 
 export function sectionsFor(board) {
@@ -34,4 +37,4 @@ export function sectionsFor(board) {
 
 export const sectionOf = (record) => record.section ?? record.id.split('-')[0]
 export const statusesFor = (section) => (section === 'ADR' ? recordStatusLabels : documentStatusLabels)
-export const referencePattern = /^(?:(?:task|record|template):[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}|guide:AGENTS)$/
+export const referencePattern = /^(?:(?:task|record|template|standard):[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}|guide:AGENTS)$/

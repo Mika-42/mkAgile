@@ -216,3 +216,20 @@ test('offline file changes are recorded with unknown author on next contact and 
     await agent.close()
   }
 })
+
+test('the installed ALM planning instructions have an executable example with traceable, retryable tasks',async context=>{
+  const {workspace}=await testWorkspace(context)
+  const agent=await connectAgent(workspace)
+  try {
+    const {board_id}=await agent.ok('workspace_status')
+    const req=await agent.ok('record_create',{board_id,section:'REQ',title:'Export offline'})
+    const prompt=await agent.client.getPrompt({name:'plan_project',arguments:{brief:'Export a board offline'}})
+    const example=prompt.messages[0].content.text.match(/\x60{3}json\n([\s\S]*?)\n\x60{3}/)[1]
+    const plan=JSON.parse(example.replaceAll('record:REQ-0001','record:'+req.id))
+    const result=await agent.ok('plan_apply',{board_id,...plan})
+    expect(result.created).toBe(2)
+    expect((await agent.ok('plan_apply',{board_id,...plan})).created).toBe(0)
+    const row=(await agent.ok('traceability_get',{board_id})).requirements[0]
+    expect(row.tasks).toContain('task:'+result.tasks.find(t=>t.key==='write-export').id)
+  } finally {await agent.close()}
+})

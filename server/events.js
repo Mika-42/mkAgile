@@ -2,6 +2,50 @@ import path from 'node:path'
 import chokidar from 'chokidar'
 import {validateId} from './filesystem/metadata.js'
 
+export async function watchSharedStandards(catalog, boardId, invalidate) {
+  const initial = await catalog.almWatchPaths(boardId)
+  let files = new Set(initial.files)
+  let closed = false
+  let pending = Promise.resolve()
+  const watcher = chokidar.watch([initial.directory, ...files], {
+    depth: 0, ignoreInitial: true, followSymlinks: false, atomic: true
+  })
+  async function refresh() {
+    if (closed) return
+    const next = new Set((await catalog.almWatchPaths(boardId)).files)
+    if (closed) return
+    await watcher.unwatch([...files].filter(file => !next.has(file)))
+    watcher.add([...next].filter(file => !files.has(file)))
+    files = next
+    invalidate('workspace.updated')
+  }
+  watcher.on('all', (_, file) => {
+    if (files.has(file)) invalidate('workspace.updated')
+    else if (path.dirname(file) === initial.directory && /^\d{12}\.json$/.test(path.basename(file)))
+      pending = pending.then(refresh).catch(() => invalidate('workspace.error'))
+  })
+  watcher.on('error', () => invalidate('workspace.error'))
+  try {
+    await new Promise((resolve, reject) => {
+      watcher.once('error', reject)
+      watcher.once('ready', () => {
+        watcher.off('error', reject)
+        resolve()
+      })
+    })
+    pending = pending.then(refresh)
+    await pending
+  } catch (issue) {
+    await watcher.close()
+    throw issue
+  }
+  return async () => {
+    closed = true
+    await pending
+    await watcher.close()
+  }
+}
+
 /** Each event invalidates the client snapshot. No replay buffer is needed because
  * the initial event also invalidates state after a transport reconnect. */
 export async function watchWorkspace(root, observe) {

@@ -1,6 +1,7 @@
 <script setup>
 import { computed, ref } from 'vue'
 import { useProjectReport } from '../lib/useProjectReport.js'
+import FlowMetrics from '../components/FlowMetrics.vue'
 import BurnChart from '../components/BurnChart.vue'
 import '../components/workspace-views.css'
 
@@ -85,6 +86,7 @@ function resetDates() {
         Scope includes all work outside cancelled columns. Completed work follows each column’s kind at the
         time. Unestimated tasks contribute zero story points.
       </p>
+      <FlowMetrics :report="report"/>
       <details class="panel" @toggle="tableOpen = $event.target.open">
         <summary>Daily values</summary>
         <div v-if="tableOpen" class="view-table-wrap">

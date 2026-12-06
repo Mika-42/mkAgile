@@ -2,6 +2,7 @@
 import { onMounted, reactive, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { useWorkspace } from '../store.js'
+import AlmSettings from '../components/AlmSettings.vue'
 import ColumnSettings from '../components/ColumnSettings.vue'
 import TemplateSettings from '../components/TemplateSettings.vue'
 import '../components/workspace-views.css'
@@ -42,6 +43,7 @@ async function save() {
         <p v-if="error" role="alert">{{error}}</p><footer class="form-foot"><button class="primary-action">Save board</button></footer>
       </form>
     </section>
+    <AlmSettings/>
     <ColumnSettings :focus-id="route.query.column"/><TemplateSettings/>
     <section class="panel"><header class="panel-head"><h2>MCP connection</h2></header>
       <div v-if="connection" class="panel-body fields">

@@ -1,3 +1,9 @@
+import { createCatalog } from './catalog.js'
+import { validateModules } from './alm-catalog.js'
+import { validateAttributes, validateRelations, requireAlm } from './alm-validation.js'
+import { enabledModules, fieldDefaults, sectionModule, taskDimensions } from '../shared/alm.js'
+import { authorizeTool, issueCredential, ensureModule, applyRules, validateRule, documentAction, validateTaskDimensions } from './alm-control.js'
+import { readAlmReport } from './alm-reports.js'
 import { randomUUID } from 'node:crypto'
 import { applyPlan } from './plan.js'
 import { workspaceTools } from './mcp-tools.js'
@@ -24,9 +30,9 @@ function allowFields(input, fields) {
 }
 
 const editable = ['title', 'type', 'priority', 'status', 'assignee', 'story_points', 'start_date', 'due_date',
-  'dependencies', 'references', 'tags', 'sprint', 'body', 'blocked_reason']
+  'dependencies', 'references', 'relations', 'tags', ...taskDimensions, 'actual_start', 'actual_finish', 'effort_hours', 'body', 'blocked_reason']
 const managed = ['id', 'claim', 'position', 'created_at', 'updated_at', 'revision', 'available', 'blocked',
-  'expired', 'criteria', 'progress', 'warnings', 'dependents']
+  'expired', 'criteria', 'progress', 'warnings', 'dependents','creator','developer','submitted_by','reviewed_by','review_reason','approved_by','applied_rules','blocking_sources','schedule_dependencies']
 
 function requireRevision(document, revision, kind = 'task') {
   if (typeof revision !== 'string' || !revision) fail(400, 'REVISION_REQUIRED', 'Supply the current ' + kind + ' revision.')
@@ -45,7 +51,20 @@ function requireUnclaimed(task) {
   if (task.claim) fail(409, 'TASK_ALREADY_CLAIMED', 'Release or recover the reservation first.')
 }
 
+function normalizeLinks(raw, type, candidate) {
+  validateRelations(candidate.relations)
+  const stored = []
+  for (const link of candidate.relations ?? []) {
+    checkReferences(raw,type + ':' + candidate.id,[link.target])
+    if (link.type === 'references') candidate.references = [...new Set([...(candidate.references ?? []),link.target])]
+    else if (link.type === 'depends_on' && link.target.startsWith(type + ':')) candidate.dependencies = [...new Set([...candidate.dependencies,link.target.split(':')[1]])]
+    else stored.push(link)
+  }
+  if (candidate.relations) candidate.relations = stored
+}
 function checkRelations(raw, candidate) {
+  normalizeLinks(raw,'task',candidate)
+  validateTaskDimensions(raw,candidate)
   checkReferences(raw, 'task:' + candidate.id, candidate.references)
   if (!raw.board.columns.some(c => c.id === candidate.status)) fail(422, 'INVALID_STATUS', 'Select an existing column.')
   if (candidate.assignee != null && !raw.agents.some(a => a.id === candidate.assignee)) fail(422, 'UNKNOWN_ASSIGNEE', 'Select a registered agent.')
@@ -128,6 +147,10 @@ async function createTask(storage, raw, input, plan) {
     dependencies: [], tags: [], start_date: null, due_date: null, sprint: null, blocked_reason: null,
     ...cleanTemplate(template), body: template?.body || '', ...user,
     ...(plan ? {plan} : {}), id, claim: null, created_at: now, updated_at: now, position: 1000 }
+  task.creator = storage.history.context?.actor
+  if (raw.board.alm?.separate_approval && raw.board.columns.find(c => c.id === task.status)?.kind === 'completed')
+    fail(403,'REVIEW_REQUIRED','Create the task before submitting it for independent approval.')
+  applyRules(raw,'task.create',task)
   checkRelations(raw, task)
   requireRoom(raw, entity(raw.board.columns, task.status, 'Column'))
   await place(storage, raw, task, task.status)
@@ -159,6 +182,9 @@ async function coordinate(storage, raw, action, id, input) {
     }
     const task = { ...entity(raw.tasks, id, 'Task') }
     requireUnclaimed(task)
+    if (raw.board.alm?.separate_approval && [agent.id, storage.history.context?.actor].includes(task.creator))
+      fail(403, 'SEPARATION_REQUIRED', 'Assign development to someone other than the task author.')
+    if (agent.available === false) fail(409,'AGENT_UNAVAILABLE','This resource is unavailable.')
     if (task.assignee && task.assignee !== agent.id) fail(409, 'ASSIGNMENT_CONFLICT', 'This task is assigned to another agent.')
     const concurrent = raw.tasks.filter(t => t.claim?.agent_id === agent.id && Date.parse(t.claim.expires_at) > now).length
     if (concurrent >= agent.max_concurrent_tasks) fail(409, 'AGENT_LIMIT', 'The agent has reached its concurrent reservation limit.')
@@ -168,6 +194,8 @@ async function coordinate(storage, raw, action, id, input) {
     task.claim = { agent_id: agent.id, token, claimed_at: new Date(now).toISOString(), expires_at: expiresAt() }
     task.updated_at = task.claim.claimed_at
     task.assignee = agent.id
+    task.developer = agent.id
+    task.actual_start ??= new Date(now).toISOString().slice(0,10)
     await place(storage, raw, task, column.id)
     const saved = await storage.writeTask(task, task.revision)
     return { ...publicTask(saved), token, expires_at: saved.claim.expires_at }
@@ -185,6 +213,9 @@ async function coordinate(storage, raw, action, id, input) {
       task.claim = { ...task.claim, expires_at: expiresAt() }
       break
     case 'submit':
+      delete task.reviewed_by
+      delete task.review_reason
+      task.submitted_by = storage.history.context?.actor
       destination = 'review'
       appendNote(task, 'Implementation notes', input.notes)
       appendNote(task, 'Test results', input.test_results)
@@ -200,13 +231,39 @@ async function coordinate(storage, raw, action, id, input) {
       if (!task.claim || Date.parse(task.claim.expires_at) > now) fail(409, 'RECOVERY_REFUSED', 'Only an expired reservation can be recovered.')
       destination = 'pending'
       break
+    case 'review':
     case 'approve':
-    case 'reject':
+    case 'reject': {
       requireUnclaimed(task)
+      const actor = storage.history.context?.actor
+      const independent = raw.board.alm?.separate_approval
+      if (independent && [task.creator, task.developer, task.submitted_by].includes(actor))
+        fail(403, 'SEPARATION_REQUIRED', 'A different reviewer must decide this task.')
       if (column.kind !== 'review') fail(409, 'NOT_UNDER_REVIEW', 'Only work under review can receive this decision.')
+      if (action === 'review') {
+        ensureModule(raw, 'approvals')
+        if (independent && (!task.developer || !task.submitted_by))
+          fail(409, 'REVIEW_REQUIRED', 'Work must be reserved and submitted before independent review.')
+        task.review_reason = nonempty(input.reason, 'review rationale')
+        task.reviewed_by = actor
+        break
+      }
+      if (action === 'approve') {
+        if (independent && !task.reviewed_by)
+          fail(409, 'REVIEW_REQUIRED', 'An independent review is required before approval.')
+        if (independent && task.reviewed_by === actor)
+          fail(403, 'SEPARATION_REQUIRED', 'Approval requires a different person from the reviewer.')
+        task.approved_by = actor
+        task.actual_finish ??= new Date(now).toISOString().slice(0, 10)
+      } else {
+        delete task.reviewed_by
+        delete task.review_reason
+        delete task.submitted_by
+        appendNote(task, 'Review feedback', nonempty(input.reason, 'rejection reason'))
+      }
       destination = action === 'approve' ? 'completed' : 'pending'
-      if (action === 'reject') appendNote(task, 'Review feedback', nonempty(input.reason, 'rejection reason'))
       break
+    }
     case 'resolve':
       requireUnclaimed(task)
       if (!task.blocked_reason && column.kind !== 'blocked') fail(409, 'NOT_BLOCKED', 'This task has no reported blocker.')
@@ -244,6 +301,19 @@ async function mutateTask(storage, raw, action, id, input) {
   if (input.token != null || input.agent != null) verifyLease(original, input, Date.now(), false)
   const { revision, token, agent, before_id: beforeId, ...fields } = input
   const task = { ...original, ...fields }
+  if (raw.board.alm?.separate_approval && (action === 'update' || task.status !== original.status) && Object.keys(fields).length) {
+    const previousKind = raw.board.columns.find(c => c.id === original.status)?.kind
+    if (previousKind === 'completed' && task.status === original.status)
+      fail(409, 'SIGNED_TASK', 'Reopen the completed task before revising it.')
+    if (previousKind === 'completed') task.actual_finish = null
+    if (task.status !== original.status) delete task.submitted_by
+    delete task.reviewed_by
+    delete task.review_reason
+    delete task.approved_by
+  }
+  if (raw.board.alm?.separate_approval && task.status !== original.status && raw.board.columns.find(c => c.id === task.status)?.kind === 'completed')
+    fail(403,'REVIEW_REQUIRED','Use the independent task approval operation.')
+  applyRules(raw, action === 'move' ? 'task.move' : 'task.update',task)
   const changedDependency = JSON.stringify(task.dependencies) !== JSON.stringify(original.dependencies)
   if (task.claim && (task.status !== original.status || task.assignee !== original.assignee || changedDependency
     || task.blocked_reason !== original.blocked_reason)) requireUnclaimed(task)
@@ -270,6 +340,10 @@ async function updateBoard(storage, raw, input) {
       fail(422, 'INVALID_COLUMNS', 'Include every existing column exactly once.')
     }
     for (const c of board.columns) {
+      if (raw.board.alm?.separate_approval && c.kind === 'completed' &&
+          raw.board.columns.find(previous => previous.id === c.id)?.kind !== 'completed' &&
+          raw.tasks.some(t => t.status === c.id))
+        fail(409, 'REVIEW_REQUIRED', 'Independently approve the tasks before making this a completed column.')
       if (c.kind !== 'active' && raw.tasks.some(t => t.status === c.id && t.claim)) {
         fail(409, 'ACTIVE_CLAIMS', 'Resolve reservations before changing the column kind.')
       }
@@ -314,6 +388,8 @@ async function mutateColumn(storage, raw, action, id, input) {
     if (members.length) {
       if (!input.move_to) fail(409, 'COLUMN_NOT_EMPTY', 'Move the tasks out first or provide move_to.')
       const destination = entity(columns, input.move_to, 'Destination column')
+      if (raw.board.alm?.separate_approval && column.kind !== 'completed' && destination.kind === 'completed')
+        fail(409, 'REVIEW_REQUIRED', 'Independently approve these tasks before moving them to a completed column.')
       if (members.some(t => t.claim)) fail(409, 'ACTIVE_CLAIMS', 'Resolve reservations in this column first.')
       if (destination.wip_limit != null && members.length + raw.tasks.filter(t => t.status === destination.id).length > destination.wip_limit) {
         fail(409, 'WIP_LIMIT', 'The destination cannot hold all of these tasks.')
@@ -340,9 +416,10 @@ async function mutateColumn(storage, raw, action, id, input) {
 
 async function mutateAgent(storage, raw, action, id, input) {
   const agents = [...raw.agents]
+  const profile = ['kind','roles','model','permissions','responsibilities','weekly_capacity','available']
   let result
   if (action === 'create') {
-    allowFields(input, ['id', 'name', 'color', 'description', 'skills', 'max_concurrent_tasks'])
+    allowFields(input, ['id', 'name', 'color', 'description', 'skills', 'max_concurrent_tasks', ...profile])
     result = { color: '#3b82f6', description: '', skills: [], max_concurrent_tasks: 1, ...input }
     if (agents.some(a => a.id === result.id)) fail(409, 'DUPLICATE_AGENT', 'This agent identifier is in use.')
     agents.push(result)
@@ -350,7 +427,7 @@ async function mutateAgent(storage, raw, action, id, input) {
     const agent = entity(agents, id, 'Agent')
     const index = agents.indexOf(agent)
     if (action === 'update') {
-      allowFields(input, ['name', 'color', 'description', 'skills', 'max_concurrent_tasks'])
+      allowFields(input, ['name', 'color', 'description', 'skills', 'max_concurrent_tasks', ...profile])
       result = { ...agent, ...input }
       agents[index] = result
     } else if (action === 'delete') {
@@ -361,7 +438,9 @@ async function mutateAgent(storage, raw, action, id, input) {
     } else fail(404, 'UNKNOWN_ACTION', 'Unknown agent operation.')
   }
   await storage.writeAgents(agents)
-  return result
+  if (!result) return
+  const {credential_hash,...profileResult} = result
+  return profileResult
 }
 
 async function mutateTemplate(storage, raw, action, id, input) {
@@ -405,7 +484,7 @@ async function mutateSection(storage, raw, action, id, input) {
   let sections = [...sectionsFor(raw.board)]
   let result
   if (action === 'create') {
-    allowFields(input, ['id', 'name', 'description'])
+    allowFields(input, ['id', 'name', 'description', 'category'])
     if (sections.some(s => s.id === input.id)) fail(409, 'DUPLICATE_SECTION', 'This section ID is already in use.')
     result = {description:'', ...input}
     sections.push(result)
@@ -416,7 +495,7 @@ async function mutateSection(storage, raw, action, id, input) {
       if (raw.records.some(r => sectionOf(r) === id)) fail(409, 'SECTION_NOT_EMPTY', 'Remove the documents in this section first.')
       sections = sections.filter(s => s.id !== id)
     } else {
-      allowFields(input, ['name','description'])
+      allowFields(input, ['name','description','category'])
       result = {...current, ...input}
       sections[sections.indexOf(current)] = result
     }
@@ -425,26 +504,64 @@ async function mutateSection(storage, raw, action, id, input) {
   return result
 }
 
-async function mutateRecord(storage, raw, action, id, input) {
+function checkWorkflowRule(raw, doc) {
+  validateRule(doc)
+  if (doc.section === 'RULE' && doc.status === 'published' && doc.attributes?.action === 'add_reference')
+    checkReferences(raw, 'record:' + doc.id, [doc.attributes.value])
+}
+
+async function mutateRecord(storage, raw, action, id, input, baselinePins) {
   const {records} = raw
-  const original = action === 'create' ? null : entity(records, id, 'Record')
+  let original = action === 'create' ? null : entity(records, id, 'Record')
+  if (original && !original.control) {
+    const versions = (await storage.history.versions('records/'+id+'.md')).filter(v => v.fields)
+    original={...original,control:{stage:'draft',creator:versions.at(-1)?.actor ?? 'Unknown file editor',authors:[...new Set(versions.map(v=>v.actor))]}}
+  }
   if (original) requireRevision(original, input.revision, 'record')
+  const section = original ? sectionOf(original) : input.section ?? 'ADR'
+  ensureModule(raw,sectionModule(section))
+  if (section === 'BASE' && !baselinePins) fail(409,'IMMUTABLE_BASELINE','Capture a baseline using baseline_create. Captured baselines are immutable.')
+  const actor = storage.history.context?.actor ?? 'Local operator'
+  if (['submit','review','approve','obsolete','reopen'].includes(action)) {
+    ensureModule(raw,'approvals')
+    allowFields(input,['revision','reason'])
+    const changed = documentAction(original,action,actor,input.reason)
+    if (action === 'approve') checkWorkflowRule(raw, changed)
+    return storage.writeRecord({...changed,updated_at:new Date().toISOString()},original.revision)
+  }
+  if (original?.control?.stage && original.control.stage !== 'draft') fail(409,'DOCUMENT_LOCKED','Reopen the document before editing or deleting it.')
+  if (raw.board.alm?.separate_approval && section !== 'ADR' && !baselinePins && ['published','archived'].includes(input.status) && input.status !== original?.status)
+    fail(409,'REVIEW_REQUIRED','Submit, review and approve this document before publishing it.')
   if (action === 'delete') {
     allowFields(input, ['revision'])
+    if (raw.shared_standards?.some(s => s.board_id === raw.board_id && s.record_id === id)) fail(409,'SHARED_STANDARD','Retire a shared standard through document control.')
     const dependent = records.find(adr => adr.dependencies.includes(id))
     if (dependent) fail(409, 'REFERENCED_RECORD', 'Remove the dependency from ' + dependent.id + ' before deleting this record.')
     requireNoReferences(raw, 'record:' + id)
     return storage.deleteRecord(id, input.revision)
   }
-  const editable = ['title', 'status', 'rationale', 'body', 'dependencies', 'references']
+  const editable = ['title', 'status', 'rationale', 'body', 'dependencies', 'references','attributes','relations']
   allowFields(input, original ? [...editable, 'revision'] : [...editable, 'section'])
-  const section = original ? sectionOf(original) : input.section ?? 'ADR'
   entity(sectionsFor(raw.board), section, 'Record section')
   const now = new Date().toISOString()
   const adr = {
     ...(original ?? {id:nextRecordId(storage, records, section), section, status:section === 'ADR' ? 'pending' : 'draft', dependencies:[], body:'', created_at:now}),
     ...input, updated_at:now
   }
+  if (baselinePins) { adr.pins = baselinePins; adr.status = 'published' }
+  adr.control = {...original?.control,creator:original?.control?.creator ?? actor,authors:[...new Set([...(original?.control?.authors ?? []),actor])],stage:baselinePins ? 'captured' : 'draft'}
+  if (input.attributes !== undefined) validateAttributes(section,input.attributes,true,original?.attributes)
+  if (adr.attributes || Object.keys(fieldDefaults(section)).length) {
+    const defaults=fieldDefaults(section)
+    adr.attributes={...defaults,...original?.attributes,...input.attributes}
+    for (const [key,value] of Object.entries(adr.attributes)) if (value == null || value === '') {
+      if (key in defaults) adr.attributes[key]=defaults[key]
+      else delete adr.attributes[key]
+    }
+  }
+  applyRules(raw,original ? 'record.update' : 'record.create',adr)
+  checkWorkflowRule(raw, adr)
+  normalizeLinks(raw,'record',adr)
   adr.title = nonempty(adr.title, 'record title')
   if (section === 'ADR' && (!original || adr.status !== original.status)) {
     if (typeof input.rationale !== 'string' || !input.rationale.trim())
@@ -463,13 +580,20 @@ async function mutateRecord(storage, raw, action, id, input) {
   return {...saved, section, dependents:graph.dependents.get(saved.id)}
 }
 
-export function createService(storage, {online = false, onActivity = () => {}} = {}) {
+export function createService(storage, {online = false, onActivity = () => {}, catalog = createCatalog()} = {}) {
   // One queue per workspace owner. Each operation reads files *after* the preceding
   // mutation settles. A rejected operation must never poison subsequent requests.
   let tail = Promise.resolve()
+  async function snapshot() {
+    const [raw, boardId] = await Promise.all([storage.snapshot(),storage.readBoardId()])
+    const binding = await catalog.almSettings(boardId)
+    const modules=enabledModules({...raw.board?.alm?.modules,...binding.modules})
+    if(raw.board?.alm?.separate_approval) modules.approvals=true
+    return {...raw,board_id:boardId,project_id:binding.project_id,modules,shared_standards:await catalog.sharedStandards(binding.pointers)}
+  }
   async function run(resource, action, id, input) {
     if (!input || typeof input !== 'object' || Array.isArray(input)) fail(400, 'INVALID_INPUT', 'Expected a JSON object.')
-    const raw = await storage.snapshot()
+    const raw = await snapshot()
     const invalid = raw.diagnostics.some(({file}) => {
       const recordFile = file === 'records' || file?.startsWith('records/')
       if (action === 'delete' && ['tasks','records','templates'].includes(resource)) return true
@@ -480,6 +604,40 @@ export function createService(storage, {online = false, onActivity = () => {}} =
       fail(503, 'WORKSPACE_INVALID', 'Repair invalid workspace files before changing coordinated data.', { diagnostics: raw.diagnostics })
     }
     switch (resource) {
+      case 'alm': {
+        if (action === 'configure') {
+          allowFields(input,['modules','require_credentials','separate_approval'])
+          if (input.modules) validateModules(input.modules)
+          for (const key of ['require_credentials','separate_approval']) if (key in input) requireAlm(typeof input[key] === 'boolean','Expected a boolean setting.')
+          const alm = {...raw.board.alm,...input,modules:{...raw.board.alm?.modules,...input.modules}}
+          await storage.writeBoard({...raw.board,alm})
+          return alm
+        }
+        if (action === 'credential') return issueCredential(storage,raw,id)
+        if (action === 'share') {
+          ensureModule(raw,'compliance')
+          const doc = entity(raw.records,id,'Standard')
+          return catalog.shareStandard(raw.board_id,doc,storage.history.context,sectionsFor(raw.board).find(section=>section.id===doc.section))
+        }
+        if (action === 'baseline') {
+          ensureModule(raw,'control')
+          await storage.history.observe(await storage.auditPaths())
+          const graph = projectNetwork(describeState(raw,storage.root),raw.board_id,await storage.readGuide())
+          const keys = input.keys ?? graph.nodes.filter(n => n.revision && ['task','record'].includes(n.type) && n.section !== 'BASE').map(n => n.key)
+          requireAlm(Array.isArray(keys) && keys.length > 0 && keys.length <= 2000 && new Set(keys).size === keys.length,'Select distinct documents or tasks for the baseline.')
+          const pins = keys.map(key => {
+            const node=graph.nodes.find(n => n.key === key && ['task','record'].includes(n.type))
+            requireAlm(node?.revision,'Unknown baseline document: '+key)
+            return {key,revision:node.revision}
+          })
+          for (const pin of pins) {
+            const [type,id] = pin.key.split(':')
+            if (await storage.history.latestRevision(type+'s/'+id+'.md') !== pin.revision) fail(409,'REVISION_CONFLICT','A selected file changed during baseline capture. Refresh and retry.')
+          }
+          return mutateRecord(storage,raw,'create',null,{section:'BASE',title:input.title,body:input.description ?? ''},pins)
+        }
+        break
+      }
       case 'records': return mutateRecord(storage, raw, action, id, input)
       case 'sections': return mutateSection(storage, raw, action, id, input)
       case 'plans':
@@ -506,12 +664,13 @@ export function createService(storage, {online = false, onActivity = () => {}} =
     return result
   }
 
-  const readState = async agent => describeState(await storage.snapshot(), storage.root, agent)
+  const readState = async agent => describeState(await snapshot(), storage.root, agent)
   const graph = async () => {
     const [state, boardId, guide] = await Promise.all([readState(), storage.readBoardId(), storage.readGuide()])
     return projectNetwork(state, boardId, guide)
   }
-  const project = {root:storage.root, online, state:readState, mutate:run, history:storage.history.list,
+  const report = async (name,input) => readAlmReport(storage,await readState(),name,input)
+  const project = {report,root:storage.root, online, state:readState, mutate:run, history:storage.history.list,
     graph, progress:storage.history.progress, guide:storage.readGuide}
   return {
     async state(agentId) {
@@ -519,6 +678,7 @@ export function createService(storage, {online = false, onActivity = () => {}} =
       return readState(agentId)
     },
     graph() { return enqueue(graph) },
+    report(name,input) { return enqueue(() => report(name,input)) },
     progress(query) { return enqueue(() => storage.history.progress(query)) },
     history(query) { return enqueue(() => storage.history.list(query)) },
     observe(files) {
@@ -526,22 +686,36 @@ export function createService(storage, {online = false, onActivity = () => {}} =
     },
     drain: () => tail,
     mutate(resource, action, id, input = {}, identity = attribution()) {
+      const {change_reason,...fields} = input
+      input = fields
+      if (change_reason !== undefined) requireAlm(typeof change_reason === 'string' && change_reason.trim() && change_reason.length <= 2000,'Use a short change justification.')
       const context=operation(identity,resource+'.'+action,entityTarget(resource,id ?? input?.id))
+      if (change_reason || input.reason) context.reason = change_reason || input.reason
       return enqueue(() => storage.history.run(context,()=>run(resource,action,id,input)))
     },
-    callTool(name, input, identity) {
+    callTool(name, input, identity = attribution('mcp')) {
       const tool=workspaceTools.get(name)
       if (!tool) fail(404,'UNKNOWN_TOOL','Unknown MKanban tool.')
-      const context=operation(identity,name,tool.target?.(input))
-      return enqueue(() => storage.history.run(context,async ()=>{
-        const parsed=tool.schema.safeParse(input)
-        if (!parsed.success) fail(422,'INVALID_TOOL_INPUT',parsed.error.issues.map(i=>i.path.join('.')+' '+i.message).join(', '))
-        const {as_actor,project_dir,board_id,...args}=parsed.data
-        await storage.assertBoardId(board_id)
-        const result=await tool.execute(project,args)
-        if (name === 'workspace_status') result.board_id = await storage.readBoardId()
-        return result ?? {deleted:true}
-      }))
+      return enqueue(async () => {
+        const raw = await storage.snapshot()
+        let principal
+        try {
+          principal = authorizeTool(raw,name,input,tool,identity)
+        } catch (issue) {
+          return storage.history.run(operation(identity,name),() => { throw issue })
+        }
+        const context=operation(principal,name,tool.target?.(input))
+        return storage.history.run(context,async ()=>{
+          const parsed=tool.schema.safeParse(input)
+          if (!parsed.success) fail(422,'INVALID_TOOL_INPUT',parsed.error.issues.map(i=>i.path.join('.')+' '+i.message).join(', '))
+          const {as_actor,project_dir,board_id,credential,change_reason,...args}=parsed.data
+          if (change_reason || args.reason) context.reason = change_reason || args.reason
+          await storage.assertBoardId(board_id)
+          const result=await tool.execute(project,args)
+          if (name === 'workspace_status') result.board_id = await storage.readBoardId()
+          return result ?? {deleted:true}
+        })
+      })
     }
   }
 }

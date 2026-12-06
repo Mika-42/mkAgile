@@ -6,6 +6,9 @@ import { error } from './filesystem/metadata.js'
 
 export function registerLibrary(app, catalog, identity) {
   app.get('/api/library', async (_req, res) => res.json(await catalog.library()))
+  app.post('/api/library/credential', async (req,res) => res.json(await catalog.rotateCatalogCredential(identity(req))))
+  app.get('/api/library/portfolio', async (_req,res) => res.json(await catalog.portfolio()))
+  app.patch('/api/library/projects/:id/configuration', async (req,res) => res.json(await catalog.configureProject(req.params.id,req.body,identity(req))))
   app.get('/api/library/history', async (req, res) => res.json(await catalog.history(req.query)))
   app.post('/api/library/projects', async (req, res) =>
     res.status(201).json(await catalog.editProject('create', null, req.body?.name, identity(req)))
@@ -68,7 +71,7 @@ export function createBoardPool(catalog, start) {
       throw error(409, 'BOARD_MISMATCH', 'The selected board does not match the request.')
     const path = req.url
     if (
-      !/^\/(?:state|workspace|board|tasks|agents|templates|records|sections|history|events|guide|graph|progress|gantt|dependencies)(?:[/?]|$)/.test(
+      !/^\/(?:state|workspace|board|tasks|agents|templates|records|sections|history|events|guide|graph|progress|gantt|alm|dependencies)(?:[/?]|$)/.test(
         path
       )
     )

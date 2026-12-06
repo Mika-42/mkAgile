@@ -2,6 +2,7 @@
 import { computed, ref } from 'vue'
 import { BookOpen, DraftingCompass, Files, Folder, ListChecks, ArrowUpRight, Pencil, Plus } from 'lucide-vue-next'
 import { useWorkspace } from '../store.js'
+import { categories, categoryOf } from '../../../shared/alm.js'
 import { defaultSections } from '../../../shared/records.js'
 import '../components/workspace-views.css'
 
@@ -18,12 +19,17 @@ const sections = computed(() =>
     count: store.records.filter((r) => r.section === section.id).length
   }))
 )
+const category = ref(''), query = ref('')
+const groups = computed(() => categories.filter(c => !category.value || c === category.value).map(c => ({
+  name:c, sections:sections.value.filter(s => categoryOf(s) === c && (s.id+' '+s.name).toLowerCase().includes(query.value.toLowerCase()))
+})).filter(g => g.sections.length))
 const removable = computed(() => original.value && !defaultSections.some((s) => s.id === original.value.id))
 function edit(section) {
   original.value = section
   draft.value = section
     ? { id: section.id, name: section.name, description: section.description }
     : { id: '', name: '', description: '' }
+  draft.value.category = section ? categoryOf(section) : category.value || categories[4]
   error.value = ''
   confirmDelete.value = false
 }
@@ -31,10 +37,10 @@ async function submit(remove = false) {
   if (saving.value) return
   saving.value = true
   try {
-    const { id, name, description } = draft.value
+    const { id, name, description, category } = draft.value
     if (remove) await store.mutate('DELETE', '/sections/' + id, {})
-    else if (original.value) await store.mutate('PATCH', '/sections/' + id, { name, description })
-    else await store.mutate('POST', '/sections', { id, name, description })
+    else if (original.value) await store.mutate('PATCH', '/sections/' + id, { name, description, category })
+    else await store.mutate('POST', '/sections', { id, name, description, category })
     draft.value = null
   } catch (issue) {
     error.value = issue.message
@@ -52,9 +58,11 @@ async function submit(remove = false) {
       </div>
       <button class="primary-action" @click="edit(null)"><Plus :size="16" />New section</button>
     </header>
+    <div class="record-filters"><label class="field">Category<select v-model="category"><option value="">All categories</option><option v-for="c in categories" :key="c">{{ c }}</option></select></label>
+      <label class="field">Find a section<input type="search" v-model="query" placeholder="Name or prefix"></label></div>
     <form v-if="draft" class="panel panel-body" @submit.prevent="submit()">
       <h2>{{ original ? 'Edit section' : 'New section' }}</h2>
-      <div class="fields">
+      <div class="fields"><label class="field">Section category<select v-model="draft.category"><option v-for="c in categories" :key="c">{{ c }}</option></select></label>
         <label class="field"
           >Section prefix<input
             v-model.trim="draft.id"
@@ -83,8 +91,9 @@ async function submit(remove = false) {
         <button class="primary-action" :disabled="saving">Save section</button>
       </div>
     </form>
-    <div class="section-grid">
-      <article v-for="s in sections" :key="s.id" class="panel section-card">
+    <p v-if="!groups.length">No matching sections.</p>
+    <section v-for="group in groups" :key="group.name" class="record-category"><h2>{{group.name}}</h2><div class="section-grid">
+      <article v-for="s in group.sections" :key="s.id" class="panel section-card">
         <div class="section-tools">
           <span class="section-icon"><component :is="sectionIcons[s.id] ?? Folder" :size="22" /></span>
           <button class="icon-action" :aria-label="'Edit ' + s.id + ' section'" @click="edit(s)">
@@ -99,10 +108,11 @@ async function submit(remove = false) {
         <p>{{ s.description }}</p>
         <small>{{ s.count }} {{ s.count === 1 ? 'document' : 'documents' }}</small>
       </article>
-    </div>
+    </div></section>
   </div>
 </template>
 <style scoped>
+.record-filters{display:flex;flex-wrap:wrap;gap:12px;margin:12px 0 24px}.record-category{margin:0 0 28px}.record-category>h2{font-size:18px;margin:0 0 12px}
 .section-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(265px, 100%), 1fr));

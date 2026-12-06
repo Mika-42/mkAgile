@@ -6,6 +6,8 @@ import { useWorkspace } from '../store.js'
 import { statusesFor } from '../../../shared/records.js'
 import { renderMarkdown } from '../lib/markdown.js'
 import ActivityFeed from '../components/ActivityFeed.vue'
+import DocumentControl from '../components/DocumentControl.vue'
+import { recordType, sectionModule } from '../../../shared/alm.js'
 import RecordEditor from '../components/RecordEditor.vue'
 import '../components/workspace-views.css'
 
@@ -13,6 +15,7 @@ const props = defineProps({section:{type:String, required:true}})
 const route = useRoute(), router = useRouter()
 const store = useWorkspace()
 const definition = computed(() => store.board.record_sections.find(s => s.id === props.section))
+const enabled=computed(()=>store.modules[sectionModule(props.section)]!==false)
 const decisions = computed(() => props.section === 'ADR')
 const noun = computed(() => decisions.value ? 'decision' : 'document')
 const entries = computed(() => store.records.filter(record => record.section === props.section))
@@ -79,10 +82,12 @@ function removed() {
         <h1>{{ definition?.name ?? 'Unknown section' }}</h1>
         <p v-if="definition">{{ definition.id }} · {{ definition.description }}</p>
       </div>
-      <button v-if="definition" class="primary-action" :disabled="Boolean(editor)" @click="editor = {}">
+      <RouterLink v-if="definition?.id==='BASE'" class="minor-action" to="/lifecycle?view=control">Capture baseline</RouterLink>
+      <button v-else-if="definition && enabled" class="primary-action" :disabled="Boolean(editor)" @click="editor = {}">
         <Plus :size="16" />New {{ noun }}
       </button>
     </header>
+    <p v-if="definition && !enabled" role="status">This module is disabled in this project.</p>
     <p v-if="!definition" role="alert">This section does not exist on this board.</p>
     <section v-else-if="!entries.length && !editor" class="panel empty">
       <BookOpen :size="28" />
@@ -146,7 +151,7 @@ function removed() {
             <span class="status-pill" :data-state="selected.status">{{
               recordStatusLabels[selected.status]
             }}</span>
-            <button class="minor-action" @click="editor = { record: selected }">
+            <button v-if="enabled && selected.section!=='BASE' && (!selected.control?.stage || selected.control.stage==='draft')" class="minor-action" @click="editor = { record: selected }">
               <Pencil :size="14" />Edit {{ noun }}
             </button>
           </div>
@@ -167,6 +172,8 @@ function removed() {
             </div>
           </aside>
           <div v-if="selected.body" class="decision-notes" :aria-label="decisions ? 'Decision notes' : 'Document body'" v-html="notes" />
+          <dl v-if="Object.keys(selected.attributes ?? {}).length" class="record-properties"><template v-for="(value,key) in selected.attributes" :key="key"><dt>{{recordType(section).fields[key]?.label ?? key}}</dt><dd>{{value ?? '—'}}</dd></template></dl>
+          <div v-if="selected.relations?.length"><h3>Typed relations</h3><ul><li v-for="r in selected.relations" :key="r.type+r.target">{{r.type.replaceAll('_',' ')}} · <RouterLink :to="{path:'/network',query:{node:r.target}}">{{r.target}}</RouterLink></li></ul></div>
           <div class="relationships">
             <section
               v-for="[field, label] in [
@@ -191,6 +198,7 @@ function removed() {
             <RouterLink :to="{path:'/network',query:{node:'record:' + selected.id}}">View incoming and outgoing links</RouterLink>
           </div>
         </div>
+        <DocumentControl :key="'control'+selected.id" :document="selected"/>
         <details :key="selected.id" class="decision-history" @toggle="historyOpen = $event.target.open">
           <summary><Clock3 :size="15" />{{ decisions ? 'Decision history' : 'Document history' }}</summary>
           <ActivityFeed v-if="historyOpen" entity-type="record" :entity-id="selected.id" />
@@ -200,6 +208,7 @@ function removed() {
   </div>
 </template>
 <style scoped>
+.record-properties{display:grid;grid-template-columns:auto 1fr;gap:8px 20px}.record-properties dt{color:var(--muted)}.record-properties dd{margin:0;white-space:pre-wrap}
 .back-link{display:inline-block;margin-bottom:14px;text-decoration:none}.linked-documents{display:grid;gap:7px;margin:16px 0 0}.linked-documents ul{margin:0;padding-left:20px}
 .journal-layout {
   display: grid;

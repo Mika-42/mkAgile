@@ -3,6 +3,8 @@ import { mkdir, readFile, readdir, realpath, rename, unlink, writeFile } from 'n
 import { homedir } from 'node:os'
 import { basename, isAbsolute, join } from 'node:path'
 import { error } from './filesystem/metadata.js'
+import { recordIdPattern } from '../shared/records.js'
+import { projectAlm } from './alm-catalog.js'
 import { projectDirectory } from './project-directory.js'
 import { isBoardId, openStorage } from './storage.js'
 
@@ -213,6 +215,10 @@ export function createCatalog(directory) {
       const changes = {}
       if (action === 'delete') {
         state.projects = state.projects.filter((p) => p !== project)
+        for (const p of state.projects) if (p.dependencies?.includes(id)) {
+          changes[p.project_id] = {before:p.dependencies,after:p.dependencies.filter(dep => dep !== id)}
+          p.dependencies = changes[p.project_id].after
+        }
         const released = []
         for (const [boardId, board] of Object.entries(state.boards)) {
           if (board.project_id === id) {
@@ -333,6 +339,21 @@ export function createCatalog(directory) {
 
   return {
     id: catalogId,
+    ...projectAlm(directoryState, {lookup, library}),
+    async almWatchPaths(boardId) {
+      const directory = await subdirectory('projects', true)
+      const pointers = (await directoryState.read()).standards ?? []
+      const files = []
+      if (pointers.length) {
+        const boards = await list()
+        for (const pointer of pointers) {
+          const sources = boards.filter(board => board.board_id === pointer.board_id && board.available)
+          if (pointer.board_id !== boardId && sources.length === 1 && recordIdPattern.test(pointer.record_id))
+            files.push(join(sources[0].workspace, '.kanban', 'records', pointer.record_id + '.md'))
+        }
+      }
+      return {directory, files}
+    },
     remember,
     list,
     lookup,

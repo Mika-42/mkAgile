@@ -1,11 +1,13 @@
 <script setup>
 import { computed } from 'vue'
 import { ArrowUpRight, Bot, CheckCheck, CircleDashed, Columns3, Diamond, Flag, ListChecks, LockKeyhole, Plus, Timer, TriangleAlert } from 'lucide-vue-next'
+import { useProjectReport } from '../lib/useProjectReport.js'
 import { useWorkspace } from '../store.js'
 import { agentWorkloads, percent, summarize } from '../../../shared/reporting.js'
 import '../components/workspace-views.css'
 
 const store = useWorkspace()
+const {data:lifecycle} = useProjectReport(()=>'/alm/dashboard')
 const columns = computed(() => store.board?.columns ?? [])
 const stats = computed(() => summarize(store.tasks, columns.value))
 const workloads = computed(() => agentWorkloads(store.agents, store.tasks, columns.value))
@@ -34,7 +36,11 @@ const progressRows = computed(() => [
       </article>
     </div>
     <div class="overview-panels">
-      <section class="panel">
+      <section v-if="lifecycle" class="panel"><header class="panel-head"><h2>Lifecycle indicators</h2><RouterLink to="/lifecycle">View lifecycle</RouterLink></header><div class="panel-body actions">
+      <RouterLink v-if="store.modules.risks!==false" to="/lifecycle?view=risks">{{lifecycle.critical_risks}} critical / {{lifecycle.open_risks}} open risks</RouterLink>
+      <RouterLink v-if="store.modules.traceability!==false" to="/lifecycle?view=traceability">{{lifecycle.test_covered}} / {{lifecycle.requirements}} requirements covered by tests · {{lifecycle.verified}} verified</RouterLink>
+      <RouterLink v-if="store.modules.releases!==false" to="/lifecycle?view=releases">{{lifecycle.delivered}} / {{lifecycle.releases}} releases delivered</RouterLink></div></section>
+    <section class="panel">
         <header class="panel-head"><h2><Diamond :size="16"/>Project completion</h2></header>
         <div class="panel-body stack">
           <div v-for="row in progressRows" :key="row.label" class="completion">

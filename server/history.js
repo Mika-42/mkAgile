@@ -34,7 +34,7 @@ function clean(value) {
   return Object.fromEntries(
     Object.entries(value).map(([field, child]) => [
       field,
-      /^(?:token|access_token|refresh_token|password|api_key|secret)$/i.test(field)
+      /^(?:token|access_token|refresh_token|password|api_key|secret|credential_hash)$/i.test(field)
         ? '[redacted]'
         : clean(child)
     ])
@@ -396,6 +396,17 @@ export function createHistory(io) {
     }
     return ledger.report(query)
   }
+  async function versions(file) {
+    const result = []
+    let sequence = latest.get(fileKey(file))
+    while (sequence) {
+      const row = await record(sequence)
+      const item = row.version.items[0]
+      result.push({sequence,revision:row.version.hash,at:row.at,actor:row.actor,reason:row.reason ?? null,fields:item?.fields ?? null})
+      sequence = row.previous
+    }
+    return result
+  }
   async function readOnly(query) {
     try {
       await index()
@@ -405,7 +416,9 @@ export function createHistory(io) {
     return list(query)
   }
   return {
-    start,
+    start, versions,
+    async latestRevision(file) { return (await previousVersion(latest.get(fileKey(file)))).hash },
+    get context() { return scope.getStore()?.context },
     readOnly,
     observe,
     trackedFiles,

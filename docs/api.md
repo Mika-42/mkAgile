@@ -19,6 +19,11 @@ Use the local UI server's /api prefix and application/json request bodies. A sin
 | GET, POST | /tasks | List or create. Create requires title or a template supplying one |
 | GET | /tasks/available?agent=ID | Available tasks compatible with this worker |
 | GET, PATCH, DELETE | /tasks/:id | Read or supply revision with editable fields for PATCH, revision for DELETE |
+| GET | /alm/:report | Read catalog, dashboard, traceability, impact, context, risks, releases, resources, compliance, standards, control, versions, compare or automation. Impact and context take a graph key. Compare takes key and from/to revision hashes. |
+| PATCH | /alm/configure | Configure board modules and credential or approval policies |
+| POST | /alm/baselines, /alm/standards/:id/share, /alm/agents/:id/credential | Capture a baseline, share a canonical standard or rotate a board credential |
+| POST | /records/:id/submit, /review, /approve, /obsolete, /reopen | Apply a document control transition with revision and reason (each action follows the record ID) |
+| GET, POST, PATCH | /library/portfolio, /library/credential, /library/projects/:id/configuration | Read the portfolio, rotate the catalog manager credential or update a project’s modules/dependencies |
 | GET, POST | /sections | List section definitions or add one with id, name and optional description |
 | PATCH, DELETE | /sections/:id | Rename a section, edit its description or remove an empty custom section |
 | GET, POST | /records | List records, optionally filtering by section, or create a record with section, title and optional fields. ADR requires a rationale. |
@@ -32,7 +37,7 @@ Use the local UI server's /api prefix and application/json request bodies. A sin
 | POST | /tasks/:id/claim, /tasks/claim-next | agent. Returns task fields, token and expires_at |
 | POST | /tasks/:id/renew | agent and token |
 | POST | /tasks/:id/release, /tasks/:id/submit, /tasks/:id/block | token. Submit accepts notes and test_results. Block requires reason |
-| POST | /tasks/:id/approve, /tasks/:id/reject | Review decision. Reject requires reason |
+| POST | /tasks/:id/review, /tasks/:id/approve, /tasks/:id/reject | Record a review, approve or request changes. Review and rejection require a reason. Independent approval requires a different approver after the review. |
 | POST | /tasks/:id/recover, /tasks/:id/resolve | Return an expired reservation or blocked task to claimable pending work |
 | GET, POST | /agents | List or create. Create requires id and name |
 | GET, PATCH, DELETE | /agents/:id | Inspect, update or remove a worker |

@@ -4,6 +4,7 @@ import { AlertTriangle, Check, Code2, Columns2, Eye, FileText, LockKeyhole, Tras
 import { useWorkspace } from '../store.js'
 import { displayName, priorities, types } from '../lib/taskView.js'
 import { renderMarkdown, toggleCriterion } from '../lib/markdown.js'
+import { dimensionSections } from '../../../shared/alm.js'
 import ProjectReferences from './ProjectReferences.vue'
 import ActivityFeed from './ActivityFeed.vue'
 import './tasks.css'
@@ -30,6 +31,7 @@ function fields(item = {}) {
     status: item.status ?? store.editor?.status, assignee: item.assignee ?? '',
     story_points: item.story_points ?? '', start_date: item.start_date ?? '', due_date: item.due_date ?? '',
     dependencies: [...(item.dependencies || [])], references:[...(item.references ?? [])], tags: (item.tags || []).join(', '),
+    relations:[...(item.relations ?? [])], lifecycle_status:item.lifecycle_status ?? 'open', parent_id:item.parent_id ?? '', feature_id:item.feature_id ?? '', release_id:item.release_id ?? '', epic_id:item.epic_id ?? '', actual_start:item.actual_start ?? '', actual_finish:item.actual_finish ?? '', effort_hours:item.effort_hours ?? '',
     sprint: item.sprint ?? '', body: item.body ?? ''
   }
 }
@@ -45,6 +47,7 @@ onMounted(() => dialog.value.showModal())
 const dirty = computed(() => JSON.stringify(draft.value) !== JSON.stringify(baseline.value))
 const html = computed(() => renderMarkdown(draft.value.body, {file:'tasks/' + (id ?? 'draft') + '.md', resolveId:store.resolveDocumentId, newTab:true}))
 const kind = computed(() => store.board?.columns.find(col => col.id === task.value?.status)?.kind)
+const independentApproval = computed(() => store.board?.alm?.separate_approval === true)
 watch(() => task.value?.revision, () => {
   if (!id || saving.value || task.value?.revision === revision.value) return
   if (dirty.value || !task.value) conflict.value = true
@@ -84,8 +87,8 @@ function inputData() {
   for (const [key, value] of Object.entries(draft.value)) {
     if (id && JSON.stringify(value) === JSON.stringify(baseline.value[key])) continue
     if (key === 'tags') data.tags = [...new Set(value.split(',').map(tag => tag.trim()).filter(Boolean))]
-    else if (key === 'story_points') data.story_points = value === '' ? null : Number(value)
-    else if (['start_date','due_date','sprint','assignee'].includes(key)) data[key] = value || null
+    else if (['story_points','effort_hours'].includes(key)) data[key] = value === '' ? null : Number(value)
+    else if (['start_date','due_date','actual_start','actual_finish','sprint','assignee','parent_id','feature_id','release_id','epic_id'].includes(key)) data[key] = value || null
     else data[key] = value
   }
   if (id) data.revision = revision.value
@@ -124,7 +127,7 @@ async function perform() {
   saving.value = true
   try {
     await store.mutate(action === 'delete' ? 'DELETE' : 'POST', action === 'delete' ? path : path + '/' + action, {
-      revision: revision.value, ...(action === 'reject' ? { reason: reason.value.trim() } : {})
+      revision: revision.value, ...(['review', 'reject'].includes(action) ? { reason: reason.value.trim() } : {})
     })
     store.notify(action === 'delete' ? 'Task deleted' : 'Workflow updated')
     store.closeEditor()
@@ -167,7 +170,13 @@ function confirm(action) {
         <details class="editor-dependencies" :open="draft.dependencies.length > 0"><summary>Dependencies <span>{{ draft.dependencies.length }}</span></summary>
           <div v-if="store.tasks.some(item => item.id !== id)" class="dependency-picker" role="group" aria-label="Dependencies"><label v-for="candidate in store.tasks.filter(item => item.id !== id)" :key="candidate.id"><input v-model="draft.dependencies" type="checkbox" :value="candidate.id"/>{{ candidate.title }}</label></div><p v-else>No other tasks in this workspace.</p>
         </details>
-        <ProjectReferences v-model="draft.references" :source="id ? 'task:' + id : undefined"/>
+        <details class="task-dimensions"><summary>Planning and lifecycle</summary><div class="fields">
+          <label class="edit-field">Lifecycle status<input v-model.trim="draft.lifecycle_status" required></label>
+          <label class="edit-field">Parent task<select v-model="draft.parent_id"><option value="">None</option><option v-for="t in store.tasks.filter(t => t.id !== id)" :key="t.id" :value="t.id">{{t.title}}</option></select></label>
+          <label v-for="(section,key) in dimensionSections" :key="key" class="edit-field">{{ {feature_id:'Feature',release_id:'Release',epic_id:'Epic'}[key] }}<select v-model="draft[key]"><option value="">None</option><option v-for="r in store.records.filter(r => r.section===section)" :key="r.id" :value="r.id">{{r.title}}</option></select></label>
+          <label class="edit-field">Actual start<input type="date" v-model="draft.actual_start"></label><label class="edit-field">Actual finish<input type="date" v-model="draft.actual_finish"></label>
+          <label class="edit-field">Planned effort (hours)<input type="number" min="0" step="any" v-model.number="draft.effort_hours"></label></div></details>
+        <ProjectReferences v-model="draft.references" v-model:relations="draft.relations" :source="id ? 'task:' + id : undefined"/>
         <RouterLink v-if="id && !dirty" :to="{path:'/network',query:{node:'task:' + id}}" @click="store.closeEditor">View incoming and outgoing links</RouterLink>
         <div v-if="task?.warnings?.length" class="editor-alert"><p v-for="msg in task.warnings" :key="msg">{{ msg }}</p></div>
         <section class="markdown-editor">
@@ -185,12 +194,17 @@ function confirm(action) {
           <h3>Workflow</h3><p v-if="task?.claim"><LockKeyhole :size="14"/> {{ task.expired ? 'Expired claim' : 'Claimed' }} · {{ task.claim.agent_id }} · {{ task.claim.expires_at }}</p><p v-if="task?.blocked_reason">{{ task.blocked_reason }}</p>
           <div class="editor-actions"><button v-if="task?.expired" type="button" class="kb-button" :disabled="dirty || conflict" @click="confirm('recover')">Recover expired claim</button>
             <button v-if="kind === 'blocked'" type="button" class="kb-button" :disabled="dirty || conflict" @click="confirm('resolve')">Resolve block</button>
-            <template v-if="kind === 'review'"><button type="button" class="kb-button" :disabled="dirty || conflict" @click="confirm('approve')">Approve</button><button type="button" class="kb-button" :disabled="dirty || conflict" @click="confirm('reject')">Request changes</button></template></div>
+            <template v-if="kind === 'review'">
+              <button v-if="independentApproval && !task.reviewed_by" type="button" class="kb-button" :disabled="dirty || conflict" @click="confirm('review')">Record review</button>
+              <button type="button" class="kb-button" :disabled="dirty || conflict || (independentApproval && !task.reviewed_by)" @click="confirm('approve')">Approve</button>
+              <button type="button" class="kb-button" :disabled="dirty || conflict" @click="confirm('reject')">Request changes</button>
+            </template></div>
+          <p v-if="kind === 'review' && task.reviewed_by">Reviewed by {{ task.reviewed_by }} · {{ task.review_reason }}</p>
         </section>
       </div>
-      <div v-if="confirmAction" class="confirm-action" role="alert"><strong>{{ ({discard:'Discard unsaved changes?',delete:'Delete this task?',recover:'Recover the expired claim?',resolve:'Return this task to pending?',approve:'Approve this task?',reject:'Request changes to this task?'})[confirmAction] }}</strong>
-        <label v-if="confirmAction === 'reject'" class="edit-field">Reason<input v-model="reason" required/></label>
-        <div class="editor-actions"><button type="button" class="kb-button" @click="confirmAction = ''">Cancel</button><button type="button" class="kb-primary" :disabled="saving || (confirmAction === 'reject' && !reason.trim())" @click="perform">Confirm</button></div>
+      <div v-if="confirmAction" class="confirm-action" role="alert"><strong>{{ ({discard:'Discard unsaved changes?',delete:'Delete this task?',recover:'Recover the expired claim?',resolve:'Return this task to pending?',review:'Record your independent review?',approve:'Approve this task?',reject:'Request changes to this task?'})[confirmAction] }}</strong>
+        <label v-if="['review','reject'].includes(confirmAction)" class="edit-field">Reason<input v-model="reason" required/></label>
+        <div class="editor-actions"><button type="button" class="kb-button" @click="confirmAction = ''">Cancel</button><button type="button" class="kb-primary" :disabled="saving || (['review','reject'].includes(confirmAction) && !reason.trim())" @click="perform">Confirm</button></div>
       </div>
       <footer class="editor-footer"><button v-if="id" type="button" class="kb-icon delete-task" title="Delete task" aria-label="Delete task" :disabled="dirty || conflict || saving" @click="confirm('delete')"><Trash2 :size="16"/></button>
         <span class="draft-status">{{ dirty ? 'Unsaved changes' : (id ? 'Saved to workspace' : '') }}</span>

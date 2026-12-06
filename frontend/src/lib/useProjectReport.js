@@ -8,11 +8,14 @@ export function useProjectReport(path) {
     error = ref('')
   watch(
     [() => store.tasks, path],
-    async ([, url], _, onCleanup) => {
+    async ([, url], previous, onCleanup) => {
       let current = true
       onCleanup(() => {
         current = false
       })
+      if (url !== previous?.[1]) data.value = null
+      error.value = ''
+      if (!url) return
       try {
         const result = await store.get(url)
         if (current) {
