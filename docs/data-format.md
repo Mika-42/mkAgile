@@ -4,7 +4,7 @@ All project data lives in .kanban under the canonical workspace. JSON and Markdo
 
 `identity.json` contains `board_id`, a persistent `board-<UUID>` assigned when the board is initialized or upgraded. Keep this file with the board when moving it. Its display name lives in `board.json`. The per-user catalog stores pointers to boards separately from their documents and history. Register a moved board with `mkanban board register` in its new directory.
 
-Each decision has a UTF-8 Markdown file in `records/` named for its permanent ADR number. The directory is created with the first ADR. Existing projects open with an empty journal. [Decision format and example](records.md)
+`board.json` can include a `record_sections` array of `{id, name, description}`. With that field omitted the board has ADR and SAD sections. The section prefix forms part of each permanent filename, such as `records/ADR-0001.md` or `records/SAD-0001.md`. Creating the first document creates the directory. [Record format and example](records.md)
 
 A minimal task file named TASK-example.md:
 
@@ -26,7 +26,7 @@ updated_at: "2026-11-30T09:00:00Z"
 - [ ] Verify the documented commands in a clean project.
 ```
 
-Generated IDs use TASK- followed by a UUID. Identifiers contain letters, digits, underscores and hyphens and start with a letter or digit. The filename stem must match the ID. Dates use YYYY-MM-DD. Timestamps use UTC. Optional fields include assignee, story_points, start_date, due_date, sprint, blocked_reason and claim. Dates and points may be null. The assignee references an agent ID. Dependencies reference task IDs. Supported types are feature, bug, refactoring, documentation, test, research and chore. Priorities are none, low, medium, high and critical.
+Generated IDs use TASK- followed by a UUID. Identifiers contain letters, digits, underscores and hyphens and start with a letter or digit. The filename stem must match the ID. Dates use YYYY-MM-DD. Timestamps use UTC. Optional fields include assignee, story_points, start_date, due_date, sprint, blocked_reason and claim. Dates and points may be null. The assignee references an agent ID. Dependencies reference prerequisite task IDs. An optional `references` array holds typed project links, such as `record:SAD-0001`. Records use the same `references` field and can also depend on other records by ID. Templates store references in their metadata defaults. [Project network](project-views.md) Supported types are feature, bug, refactoring, documentation, test, research and chore. Priorities are none, low, medium, high and critical.
 
 A claim contains agent_id, token, claimed_at and expires_at. Treat the token as specific to that reservation. File bytes determine the SHA-256 revision. Body and revision are reserved transport fields. Metadata-only edits preserve the Markdown body and extension fields. Within a column, cards sort by numeric position and then ID.
 

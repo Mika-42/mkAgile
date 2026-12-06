@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { acceptanceCriteria, compareAvailable, dependencyGraph, describeState } from '../../server/graph.js'
 import { defaultBoard } from '../../server/filesystem/defaults.js'
 import { revision } from '../../server/filesystem/metadata.js'
-import { summarize, percent } from '../../frontend/src/components/reporting.js'
+import { summarize, percent } from '../../shared/reporting.js'
 
 function task(id, overrides = {}) {
   return {id, status:'todo', position:1000, priority:'medium', dependencies:[], body:'', ...overrides}

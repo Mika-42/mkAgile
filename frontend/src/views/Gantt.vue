@@ -1,5 +1,6 @@
 <script setup>
 import { computed, ref, watch, nextTick } from 'vue'
+import { scheduleFor } from '../../../shared/schedule.js'
 import Gantt from 'frappe-gantt'
 import 'frappe-gantt/dist-css'
 import { useWorkspace } from '../store.js'
@@ -8,8 +9,9 @@ import '../components/workspace-views.css'
 const store = useWorkspace()
 const scale = ref('Week')
 const element = ref(null)
-const scheduled = computed(() => store.tasks.filter(t => t.start_date && t.due_date))
-const unscheduled = computed(() => store.tasks.filter(t => !t.start_date || !t.due_date))
+const schedule = computed(() => scheduleFor(store.tasks))
+const scheduled = computed(() => schedule.value.scheduled)
+const unscheduled = computed(() => schedule.value.unscheduled)
 const columns = computed(() => new Map(store.board.columns.map(c => [c.id,c.name])))
 let chart
 const dateLabel = date => [date.getFullYear(),String(date.getMonth()+1).padStart(2,'0'),String(date.getDate()).padStart(2,'0')].join('-')

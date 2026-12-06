@@ -4,6 +4,7 @@ import { AlertTriangle, Check, Code2, Columns2, Eye, FileText, LockKeyhole, Tras
 import { useWorkspace } from '../store.js'
 import { displayName, priorities, types } from '../lib/taskView.js'
 import { renderMarkdown, toggleCriterion } from '../lib/markdown.js'
+import ProjectReferences from './ProjectReferences.vue'
 import ActivityFeed from './ActivityFeed.vue'
 import './tasks.css'
 
@@ -28,7 +29,7 @@ function fields(item = {}) {
     title: item.title ?? '', type: item.type ?? 'feature', priority: item.priority ?? 'none',
     status: item.status ?? store.editor?.status, assignee: item.assignee ?? '',
     story_points: item.story_points ?? '', start_date: item.start_date ?? '', due_date: item.due_date ?? '',
-    dependencies: [...(item.dependencies || [])], tags: (item.tags || []).join(', '),
+    dependencies: [...(item.dependencies || [])], references:[...(item.references ?? [])], tags: (item.tags || []).join(', '),
     sprint: item.sprint ?? '', body: item.body ?? ''
   }
 }
@@ -42,7 +43,7 @@ function initialize() {
 initialize()
 onMounted(() => dialog.value.showModal())
 const dirty = computed(() => JSON.stringify(draft.value) !== JSON.stringify(baseline.value))
-const html = computed(() => renderMarkdown(draft.value.body))
+const html = computed(() => renderMarkdown(draft.value.body, {file:'tasks/' + (id ?? 'draft') + '.md', resolveId:store.resolveDocumentId, newTab:true}))
 const kind = computed(() => store.board?.columns.find(col => col.id === task.value?.status)?.kind)
 watch(() => task.value?.revision, () => {
   if (!id || saving.value || task.value?.revision === revision.value) return
@@ -166,6 +167,8 @@ function confirm(action) {
         <details class="editor-dependencies" :open="draft.dependencies.length > 0"><summary>Dependencies <span>{{ draft.dependencies.length }}</span></summary>
           <div v-if="store.tasks.some(item => item.id !== id)" class="dependency-picker" role="group" aria-label="Dependencies"><label v-for="candidate in store.tasks.filter(item => item.id !== id)" :key="candidate.id"><input v-model="draft.dependencies" type="checkbox" :value="candidate.id"/>{{ candidate.title }}</label></div><p v-else>No other tasks in this workspace.</p>
         </details>
+        <ProjectReferences v-model="draft.references" :source="id ? 'task:' + id : undefined"/>
+        <RouterLink v-if="id && !dirty" :to="{path:'/network',query:{node:'task:' + id}}" @click="store.closeEditor">View incoming and outgoing links</RouterLink>
         <div v-if="task?.warnings?.length" class="editor-alert"><p v-for="msg in task.warnings" :key="msg">{{ msg }}</p></div>
         <section class="markdown-editor">
           <div class="markdown-head"><h3>Markdown</h3><div class="mode-tabs" aria-label="Markdown view"><button v-for="[name, icon] in [['Source', Code2],['Preview', Eye],['Split', Columns2]]" :key="name" type="button" :aria-pressed="mode === name" @click="mode = name"><component :is="icon" :size="14"/>{{ name }}</button></div></div>

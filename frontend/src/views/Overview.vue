@@ -2,7 +2,7 @@
 import { computed } from 'vue'
 import { ArrowUpRight, Bot, CheckCheck, CircleDashed, Columns3, Diamond, Flag, ListChecks, LockKeyhole, Plus, Timer, TriangleAlert } from 'lucide-vue-next'
 import { useWorkspace } from '../store.js'
-import { agentWorkloads, percent, summarize } from '../components/reporting.js'
+import { agentWorkloads, percent, summarize } from '../../../shared/reporting.js'
 import '../components/workspace-views.css'
 
 const store = useWorkspace()

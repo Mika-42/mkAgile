@@ -7,7 +7,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { createHistory } from './history.js'
 import { operation } from './activity.js'
 import {
-  error, parseMarkdown, revision, serializeMarkdown, validateAgents, validateBoard, validateId, validateRecord, validateTask
+  error, parseMarkdown, revision, serializeMarkdown, validateAgents, validateBoard, validateId, validateRecord, validateReferences, validateTask
 } from './filesystem/metadata.js'
 import { agentInstructions, defaultBoard, defaultTemplates, previousGuideRevisions } from './filesystem/defaults.js'
 
@@ -154,7 +154,7 @@ export async function openStorage(workspace, { initialize = false } = {}) {
   }
 
   async function auditPaths() {
-    const paths = ['board.json','agents.json',...history.trackedFiles()]
+    const paths = ['board.json','agents.json','AGENTS.md',...history.trackedFiles()]
     for (const folder of ['tasks','templates','records']) {
       let files
       try { files=await fs.readdir((await directory([folder])).target) }
@@ -207,10 +207,9 @@ export async function openStorage(workspace, { initialize = false } = {}) {
       await seed(['agents.json'], json({ agents: [] }))
       const guide = ['AGENTS.md']
       const existing = await optional(guide)
-      if (existing === null) await seed(guide, agentInstructions, false)
+      if (existing === null) await seed(guide, agentInstructions)
       else if (existing !== agentInstructions && previousGuideRevisions.has(revision(existing))) {
-        await replace(guide, agentInstructions, {check:async () => {
-          await requireOwner()
+        await persist(guide, agentInstructions, {check:async () => {
           if (await optional(guide) !== existing) throw error(409,'REVISION_CONFLICT','Workspace instructions changed during upgrade.')
         }})
       }
@@ -315,11 +314,13 @@ export async function openStorage(workspace, { initialize = false } = {}) {
         const id = validateId(name.slice(0, -3))
         const source = await read(markdownPath(folder, id))
         const { metadata, body } = parseMarkdown(source, folder === 'templates')
-        if (folder === 'templates') entries.push({ id, metadata, body })
-        else {
+        if (folder === 'templates') {
+          validateReferences(metadata.references)
+          entries.push({ id, metadata, body })
+        } else {
           if (folder === 'records') validateRecord(metadata)
           else validateTask(metadata)
-          const label = folder === 'records' ? 'Decision' : 'Task'
+          const label = folder === 'records' ? 'Record' : 'Task'
           if (metadata.id !== id) throw error(422, 'ID_MISMATCH', label + ' identifier and filename differ.')
           if ('body' in metadata || 'revision' in metadata) throw error(422, 'RESERVED_METADATA', 'body and revision are reserved transport fields.')
           entries.push({ ...metadata, body, revision: revision(source) })
@@ -348,7 +349,7 @@ export async function openStorage(workspace, { initialize = false } = {}) {
 
   async function checkRevision(parts, expected, allowAbsent) {
     if (allowAbsent && expected === null) return
-    const kind = parts[0] === 'records' ? 'decision' : 'task'
+    const kind = parts[0] === 'records' ? 'record' : 'task'
     if (typeof expected !== 'string' || !/^[a-f\d]{64}$/.test(expected)) {
       throw error(409, 'REVISION_REQUIRED', 'Supply the revision returned when the ' + kind + ' was read.')
     }
@@ -358,7 +359,7 @@ export async function openStorage(workspace, { initialize = false } = {}) {
       if (issue.code === 'ENOENT') throw error(409, 'REVISION_CONFLICT', 'The ' + kind + ' was deleted since it was read.')
       throw issue
     }
-    if (revision(source) !== expected) throw error(409, 'REVISION_CONFLICT', (kind === 'task' ? 'Task' : 'Decision') + ' changed since it was read. Reload before updating.')
+    if (revision(source) !== expected) throw error(409, 'REVISION_CONFLICT', (kind === 'task' ? 'Task' : 'Record') + ' changed since it was read. Reload before updating.')
   }
 
   async function writeDocument(folder, document, expectedRevision) {
@@ -376,7 +377,7 @@ export async function openStorage(workspace, { initialize = false } = {}) {
       } })
     } catch (issue) {
       if (issue.code === 'EEXIST') {
-        if (folder === 'records') throw error(409, 'RECORD_EXISTS', 'Decision identifier already exists.')
+        if (folder === 'records') throw error(409, 'RECORD_EXISTS', 'Record identifier already exists.')
         throw error(409, 'TASK_EXISTS', 'Task identifier already exists.')
       }
       throw issue
@@ -419,7 +420,7 @@ export async function openStorage(workspace, { initialize = false } = {}) {
     await acquire('init')
     try { await init() } finally { await release() }
   }
-  return { root, base, init, snapshot, history, auditPaths, getOwner, clearDeadOwner, readBoardId, assertBoardId, readBoardName, readGuide: () => read(["AGENTS.md"]), acquire, publishRuntime, release, readRuntime,
+  return { root, base, init, snapshot, history, auditPaths, getOwner, clearDeadOwner, readBoardId, assertBoardId, readBoardName, readGuide: async () => (await optional(['AGENTS.md'])) ?? agentInstructions, acquire, publishRuntime, release, readRuntime,
     writeTask: (task, expected) => writeDocument('tasks', task, expected),
     deleteTask: (id, expected) => deleteDocument('tasks', id, expected),
     writeRecord: (adr, expected) => writeDocument('records', adr, expected),

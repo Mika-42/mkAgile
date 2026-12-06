@@ -119,9 +119,17 @@ export const useWorkspace = defineStore('workspace', () => {
     clearInterval(clock)
   }
 
+  function resolveDocumentId(id) {
+    const keys = []
+    for (const [type, items] of [['task', tasks.value], ['record', records.value], ['template', templates.value]]) {
+      if (items.some(item => item.id === id)) keys.push(type + ':' + id)
+    }
+    if (id === 'AGENTS') keys.push('guide:AGENTS')
+    return keys
+  }
   function openTask(task) { editor.value = { id: task.id, status: task.status } }
   function newTask(status) { editor.value = { id: null, status: status || board.value?.columns[0]?.id } }
   function closeEditor() { editor.value = null }
   return { board, tasks, agents, templates, records, diagnostics, workspace, editor, message, loadError,
-    history, historyVersion, connectionInfo, actor, setActor, loaded, connected, theme, connect, disconnect, reload, mutate, notify, setTheme, openTask, newTask, closeEditor }
+    resolveDocumentId, get:(path) => request('GET',path), history, historyVersion, connectionInfo, actor, setActor, loaded, connected, theme, connect, disconnect, reload, mutate, notify, setTheme, openTask, newTask, closeEditor }
 })

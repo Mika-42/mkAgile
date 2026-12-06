@@ -47,7 +47,7 @@ test('create consecutive columns on the board, reorder them and add a task to th
   const archived = page.getByRole('region', {name:'Archived', exact:true})
   const lastNames = async () => (await project.state()).board.columns.slice(-2).map(column => column.name)
   expect(await lastNames()).toEqual(['À valider', 'Archived'])
-  await review.locator('.drag-handle').dragTo(archived.locator('.kb-lane-head'), {targetPosition:{x:165, y:14}})
+  await review.getByRole('heading').dragTo(archived.locator('.kb-lane-head'), {targetPosition:{x:165, y:14}})
   await expect.poll(lastNames).toEqual(['Archived', 'À valider'])
   await review.getByRole('button', {name:'Add task to À valider'}).click()
   await page.getByLabel('Title', {exact:true}).fill('Check release notes')

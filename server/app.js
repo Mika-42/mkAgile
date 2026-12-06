@@ -1,3 +1,4 @@
+import { scheduleFor } from '../shared/schedule.js'
 import express from 'express'
 import {attribution} from './activity.js'
 import {fileURLToPath} from 'node:url'
@@ -57,6 +58,9 @@ export function createApp({storage, service, events, mcp}) {
     next()
   }, express.json({limit: '1mb', strict: true}))
   app.get('/api/events', events.connect)
+  app.get('/api/guide', asyncHandler(async (_req,res) => res.json({body:await storage.readGuide()})))
+  app.get('/api/graph', asyncHandler(async (_req,res) => res.json(await service.graph())))
+  app.get('/api/progress', asyncHandler(async (req,res) => res.json(await service.progress(req.query))))
   app.get('/api/history', asyncHandler(async (req,res) => res.json(await service.history(req.query))))
   app.post('/api/mcp/:tool', asyncHandler(async (req,res) => {
     const result = await service.callTool(req.params.tool, req.body ?? {}, requestIdentity(req,true))
@@ -72,6 +76,11 @@ export function createApp({storage, service, events, mcp}) {
   read('state', s => s)
   read('workspace/diagnostics', s => ({diagnostics: s.diagnostics}))
   read('board', s => s.board)
+  read('sections', s => ({sections:s.board.record_sections}))
+  read('gantt', s => scheduleFor(s.tasks))
+  read('board/columns', s => ({columns:s.board.columns}))
+  read('board/columns/:id', (s, req) => find(s.board.columns,req.params.id))
+  read('records', (s,req) => ({records:s.records.filter(r => !req.query.section || r.section === req.query.section)}))
   read('tasks/available', s => ({tasks: s.tasks.filter(t => t.available)}))
   read('tasks', (s, req) => ({tasks: s.tasks.filter(t =>
     (!req.query.status || t.status === req.query.status) &&
@@ -87,7 +96,7 @@ export function createApp({storage, service, events, mcp}) {
     return {tasks: s.tasks.filter(t => t.assignee === req.params.id)}
   })
   for (const resource of ['tasks', 'agents', 'templates', 'records']) {
-    if (resource !== 'tasks') read(resource, s => ({[resource]: s[resource]}))
+    if (!['tasks','records'].includes(resource)) read(resource, s => ({[resource]: s[resource]}))
     read(resource + '/:id', (s, req) => find(s[resource], req.params.id))
   }
   function mutation(method, route, resource, action) {
@@ -99,9 +108,10 @@ export function createApp({storage, service, events, mcp}) {
       res.status(action === 'create' ? 201 : 200).json(value)
     }))
   }
+  mutation('post', 'board/columns/:id/move', 'columns', 'move')
   mutation('patch', 'board', 'board', 'update')
   mutation('post', 'tasks/claim-next', 'tasks', 'claim-next')
-  for (const resource of ['tasks', 'agents', 'templates', 'columns', 'records']) {
+  for (const resource of ['tasks', 'agents', 'templates', 'columns', 'records','sections']) {
     const route = resource === 'columns' ? 'board/columns' : resource
     mutation('post', route, resource, 'create')
     mutation('patch', route + '/:id', resource, 'update')
@@ -112,7 +122,7 @@ export function createApp({storage, service, events, mcp}) {
   }
   app.use('/api', (_req, _res, next) => next(fail(404, 'NOT_FOUND', 'Unknown API endpoint.')))
   app.use(express.static(dist, {index: 'index.html', dotfiles: 'deny'}))
-  app.get(/^\/(?:overview|kanban|board|gantt|agents|tasks|records|history|settings)?\/?$/, (_req, res) =>
+  app.get(/^\/(?:overview|kanban|board|gantt|progress|network|agents|tasks|records(?:\/[A-Z][A-Z0-9]*)?|history|settings)?\/?$/, (_req, res) =>
     res.sendFile('index.html', {root: dist}))
   app.use((error, _req, res, next) => {
     if (res.headersSent) return next(error)

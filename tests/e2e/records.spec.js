@@ -15,6 +15,7 @@ test('people and MCP agents share decision rationales, dependencies and live rec
     server = await startServer(root, { port: 0 })
     await page.goto('http://127.0.0.1:' + server.port)
     await page.getByRole('link', { name: 'Records', exact: true }).click()
+    await page.getByRole('link', {name:/ADR.*Architecture decisions/}).click()
     await expect(page.getByRole('heading', { name: 'No decisions yet' })).toBeVisible()
     await page.getByRole('button', { name: 'New decision' }).click()
     await page.getByLabel('Title', { exact: true }).fill('Store documents locally')
@@ -70,7 +71,7 @@ test('people and MCP agents share decision rationales, dependencies and live rec
       page.getByRole('complementary', { name: 'Decision journal' }).getByRole('button')
     ).toHaveCount(1)
     await page.reload()
-    await expect(page.getByRole('heading', { name: 'Records', exact: true })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'Architecture decisions', exact: true })).toBeVisible()
     await page.getByRole('button', { name: /ADR-0001.*Rejected.*Store documents locally/ }).click()
     await expect(first.getByRole('note')).toContainText('The device is shared between users.')
   } finally {

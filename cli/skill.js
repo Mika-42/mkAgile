@@ -6,7 +6,10 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 export const skillPath = fileURLToPath(new URL('../skills/plan-kanban/SKILL.md', import.meta.url))
-const previousBundledSkills = new Set(['ea15d9abdd3ed7868d22a5cb69677b33542de4563246152919ce32c659546b46'])
+const previousBundledSkills = new Set([
+  'ea15d9abdd3ed7868d22a5cb69677b33542de4563246152919ce32c659546b46',
+  '5d3cabe1f6f9fe19fca02a52e8322f5065a00422063c5fde3f5bf1676f492325'
+])
 
 export async function installSkill(directory) {
   const root = directory ?? join(process.env.DSH_HOME || join(homedir(), '.dsh'), 'skills')

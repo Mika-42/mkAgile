@@ -4,7 +4,8 @@ import { workspaceTools } from './mcp-tools.js'
 import { attribution, entityTarget, operation } from './activity.js'
 import { compareAvailable, comparePosition, dependencyGraph, describeState, publicTask } from './graph.js'
 import { validateRecord } from './filesystem/metadata.js'
-import { recordIdPattern } from '../shared/records.js'
+import { projectNetwork, checkReferences, requireNoReferences } from './project-network.js'
+import { recordIdPattern, sectionsFor, sectionOf, defaultSections } from '../shared/records.js'
 
 function fail(status, code, message, details) {
   throw Object.assign(new Error(message), { status, code, details })
@@ -23,7 +24,7 @@ function allowFields(input, fields) {
 }
 
 const editable = ['title', 'type', 'priority', 'status', 'assignee', 'story_points', 'start_date', 'due_date',
-  'dependencies', 'tags', 'sprint', 'body', 'blocked_reason']
+  'dependencies', 'references', 'tags', 'sprint', 'body', 'blocked_reason']
 const managed = ['id', 'claim', 'position', 'created_at', 'updated_at', 'revision', 'available', 'blocked',
   'expired', 'criteria', 'progress', 'warnings', 'dependents']
 
@@ -45,6 +46,7 @@ function requireUnclaimed(task) {
 }
 
 function checkRelations(raw, candidate) {
+  checkReferences(raw, 'task:' + candidate.id, candidate.references)
   if (!raw.board.columns.some(c => c.id === candidate.status)) fail(422, 'INVALID_STATUS', 'Select an existing column.')
   if (candidate.assignee != null && !raw.agents.some(a => a.id === candidate.assignee)) fail(422, 'UNKNOWN_ASSIGNEE', 'Select a registered agent.')
   if (!Array.isArray(candidate.dependencies) || candidate.dependencies.some(d => typeof d !== 'string')) {
@@ -233,6 +235,7 @@ async function mutateTask(storage, raw, action, id, input) {
     requireUnclaimed(original)
     const dependent = raw.tasks.find(t => t.dependencies.includes(id))
     if (dependent) fail(409, 'REFERENCED_TASK', `Remove the dependency from ${dependent.id} before deleting this task.`)
+    requireNoReferences(raw, 'task:' + id)
     await storage.deleteTask(id, input.revision)
     return
   }
@@ -292,6 +295,15 @@ async function mutateColumn(storage, raw, action, id, input) {
       columns = columns.map(c => c.id === id ? result : c)
       await updateBoard(storage, raw, { columns })
       return result
+    }
+    if (action === 'move') {
+      allowFields(input, ['before_id'])
+      if (input.before_id === id) return column
+      columns = columns.filter(c => c.id !== id)
+      const before = input.before_id == null ? columns.length : columns.indexOf(entity(columns, input.before_id, 'Column'))
+      columns.splice(before, 0, column)
+      await storage.writeBoard({ ...raw.board, columns })
+      return column
     }
     if (action !== 'delete') fail(404, 'UNKNOWN_ACTION', 'Unknown column operation.')
     columns = columns.filter(c => c.id !== id)
@@ -361,16 +373,20 @@ async function mutateTemplate(storage, raw, action, id, input) {
     if (raw.templates.some(t => t.id === id)) fail(409, 'DUPLICATE_TEMPLATE', 'This template identifier is in use.')
   } else {
     entity(raw.templates, id, 'Template')
-    if (action === 'delete') return storage.deleteTemplate(id)
+    if (action === 'delete') {
+      requireNoReferences(raw, 'template:' + id)
+      return storage.deleteTemplate(id)
+    }
     if (action !== 'update') fail(404, 'UNKNOWN_ACTION', 'Unknown template operation.')
   }
   allowFields(input, action === 'create' ? ['id', 'metadata', 'body'] : ['metadata', 'body'])
   const template = { metadata: {}, body: '', ...raw.templates.find(t => t.id === id), ...input, id }
+  checkReferences(raw, 'template:' + id, template.metadata?.references)
   await storage.writeTemplate(id, { metadata: template.metadata, body: template.body })
   return template
 }
 
-function nextRecordId(storage, records) {
+function nextRecordId(storage, records, section) {
   // The journal retains paths after deletion. Both sources are read under the writer's lock.
   const ids = records.map(adr => adr.id)
   for (const file of storage.history.trackedFiles()) {
@@ -378,44 +394,73 @@ function nextRecordId(storage, records) {
   }
   let highest = 0n
   for (const id of ids) {
-    if (!recordIdPattern.test(id)) continue
-    const number = BigInt(id.slice(4))
+    if (!id.startsWith(section + '-') || !recordIdPattern.test(id)) continue
+    const number = BigInt(id.slice(section.length + 1))
     if (number > highest) highest = number
   }
-  return 'ADR-' + String(highest + 1n).padStart(4, '0')
+  return section + '-' + String(highest + 1n).padStart(4, '0')
 }
 
-async function mutateRecord(storage, records, action, id, input) {
-  const original = action === 'create' ? null : entity(records, id, 'Decision')
-  if (original) requireRevision(original, input.revision, 'decision')
+async function mutateSection(storage, raw, action, id, input) {
+  let sections = [...sectionsFor(raw.board)]
+  let result
+  if (action === 'create') {
+    allowFields(input, ['id', 'name', 'description'])
+    if (sections.some(s => s.id === input.id)) fail(409, 'DUPLICATE_SECTION', 'This section ID is already in use.')
+    result = {description:'', ...input}
+    sections.push(result)
+  } else {
+    const current = entity(sections, id, 'Record section')
+    if (action === 'delete') {
+      if (defaultSections.some(s => s.id === id)) fail(409, 'BUILTIN_SECTION', 'Built-in sections can be renamed.')
+      if (raw.records.some(r => sectionOf(r) === id)) fail(409, 'SECTION_NOT_EMPTY', 'Remove the documents in this section first.')
+      sections = sections.filter(s => s.id !== id)
+    } else {
+      allowFields(input, ['name','description'])
+      result = {...current, ...input}
+      sections[sections.indexOf(current)] = result
+    }
+  }
+  await storage.writeBoard({...raw.board, record_sections:sections})
+  return result
+}
+
+async function mutateRecord(storage, raw, action, id, input) {
+  const {records} = raw
+  const original = action === 'create' ? null : entity(records, id, 'Record')
+  if (original) requireRevision(original, input.revision, 'record')
   if (action === 'delete') {
     allowFields(input, ['revision'])
     const dependent = records.find(adr => adr.dependencies.includes(id))
-    if (dependent) fail(409, 'REFERENCED_RECORD', 'Remove the dependency from ' + dependent.id + ' before deleting this decision.')
+    if (dependent) fail(409, 'REFERENCED_RECORD', 'Remove the dependency from ' + dependent.id + ' before deleting this record.')
+    requireNoReferences(raw, 'record:' + id)
     return storage.deleteRecord(id, input.revision)
   }
-  const editable = ['title', 'status', 'rationale', 'body', 'dependencies']
-  allowFields(input, original ? [...editable, 'revision'] : editable)
+  const editable = ['title', 'status', 'rationale', 'body', 'dependencies', 'references']
+  allowFields(input, original ? [...editable, 'revision'] : [...editable, 'section'])
+  const section = original ? sectionOf(original) : input.section ?? 'ADR'
+  entity(sectionsFor(raw.board), section, 'Record section')
   const now = new Date().toISOString()
   const adr = {
-    ...(original ?? {id:nextRecordId(storage, records), status:'pending', dependencies:[], body:'', created_at:now}),
+    ...(original ?? {id:nextRecordId(storage, records, section), section, status:section === 'ADR' ? 'pending' : 'draft', dependencies:[], body:'', created_at:now}),
     ...input, updated_at:now
   }
-  adr.title = nonempty(adr.title, 'decision title')
-  if (!original || adr.status !== original.status) {
+  adr.title = nonempty(adr.title, 'record title')
+  if (section === 'ADR' && (!original || adr.status !== original.status)) {
     if (typeof input.rationale !== 'string' || !input.rationale.trim())
       fail(422, 'RATIONALE_REQUIRED', 'Explain why the decision has this status.')
   }
-  adr.rationale = nonempty(adr.rationale, 'status rationale')
+  if (section === 'ADR') adr.rationale = nonempty(adr.rationale, 'status rationale')
+  checkReferences(raw, 'record:' + adr.id, adr.references)
   validateRecord(adr)
-  if (typeof adr.body !== 'string') fail(422, 'INVALID_BODY', 'Provide the decision notes as Markdown text.')
+  if (typeof adr.body !== 'string') fail(422, 'INVALID_BODY', 'Provide the document body as Markdown text.')
   const graph = dependencyGraph([...records.filter(item => item.id !== adr.id), adr])
   for (const prerequisite of adr.dependencies) {
-    if (!graph.byId.has(prerequisite)) fail(422, 'MISSING_DEPENDENCY', 'Unknown decision ' + prerequisite + '.')
+    if (!graph.byId.has(prerequisite)) fail(422, 'MISSING_DEPENDENCY', 'Unknown record ' + prerequisite + '.')
   }
-  if (graph.cycles.has(adr.id)) fail(422, 'DEPENDENCY_CYCLE', 'Decisions cannot depend on themselves or form a cycle.')
+  if (graph.cycles.has(adr.id)) fail(422, 'DEPENDENCY_CYCLE', 'Record dependencies must be acyclic.')
   const saved = await storage.writeRecord(adr, original?.revision ?? null)
-  return {...saved, dependents:graph.dependents.get(saved.id)}
+  return {...saved, section, dependents:graph.dependents.get(saved.id)}
 }
 
 export function createService(storage, {online = false, onActivity = () => {}} = {}) {
@@ -427,13 +472,16 @@ export function createService(storage, {online = false, onActivity = () => {}} =
     const raw = await storage.snapshot()
     const invalid = raw.diagnostics.some(({file}) => {
       const recordFile = file === 'records' || file?.startsWith('records/')
+      if (action === 'delete' && ['tasks','records','templates'].includes(resource)) return true
+      if (resource === 'sections') return file === 'board.json' || action === 'delete' && recordFile
       return resource === 'records' ? recordFile : !recordFile && !file?.startsWith('templates/')
     })
     if (!raw.board || invalid) {
       fail(503, 'WORKSPACE_INVALID', 'Repair invalid workspace files before changing coordinated data.', { diagnostics: raw.diagnostics })
     }
     switch (resource) {
-      case 'records': return mutateRecord(storage, raw.records, action, id, input)
+      case 'records': return mutateRecord(storage, raw, action, id, input)
+      case 'sections': return mutateSection(storage, raw, action, id, input)
       case 'plans':
         if (action === 'apply') return applyPlan(storage, raw, input, createTask)
         break
@@ -459,12 +507,19 @@ export function createService(storage, {online = false, onActivity = () => {}} =
   }
 
   const readState = async agent => describeState(await storage.snapshot(), storage.root, agent)
-  const project = {root:storage.root, online, state:readState, mutate:run, history:storage.history.list}
+  const graph = async () => {
+    const [state, boardId, guide] = await Promise.all([readState(), storage.readBoardId(), storage.readGuide()])
+    return projectNetwork(state, boardId, guide)
+  }
+  const project = {root:storage.root, online, state:readState, mutate:run, history:storage.history.list,
+    graph, progress:storage.history.progress, guide:storage.readGuide}
   return {
     async state(agentId) {
       await tail
       return readState(agentId)
     },
+    graph() { return enqueue(graph) },
+    progress(query) { return enqueue(() => storage.history.progress(query)) },
     history(query) { return enqueue(() => storage.history.list(query)) },
     observe(files) {
       return enqueue(async () => storage.history.observe(files ?? await storage.auditPaths()))

@@ -14,7 +14,7 @@ export async function watchWorkspace(root, observe) {
   let closed = false
   function relevant(file) {
     const parts = path.relative(directory, file).split(path.sep)
-    if (parts.length === 1) return ['', 'board.json', 'agents.json', 'tasks', 'templates', 'records'].includes(parts[0])
+    if (parts.length === 1) return ['', 'board.json', 'agents.json', 'AGENTS.md', 'tasks', 'templates', 'records'].includes(parts[0])
     return parts.length === 2 && ['tasks', 'templates', 'records'].includes(parts[0]) &&
       !parts[1].startsWith('.') && parts[1].endsWith('.md')
   }
@@ -50,7 +50,7 @@ export async function watchWorkspace(root, observe) {
     if (parts.length===2) {
       try { validateId(parts[1].slice(0,-3)); files.add(parts.join('/')) }
       catch { /* Invalid filenames still trigger diagnostic refreshes. */ }
-    } else if (['board.json','agents.json'].includes(section)) files.add(section)
+    } else if (['board.json','agents.json','AGENTS.md'].includes(section)) files.add(section)
     else scan=true
     if (section === 'tasks') {
       invalidate(event === 'unlink' ? 'task.deleted' : event === 'add' ? 'task.created' : 'task.updated')

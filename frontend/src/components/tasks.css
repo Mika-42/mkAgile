@@ -34,7 +34,7 @@
 .kb-column-form input { width: 100%; min-width: 0; }
 .kb-column-actions { display: flex; align-items: center; gap: 5px; }
 .kb-column-error { margin: 0; font-size: 13px; }
-.kb-lane-head { position: relative; display: flex; align-items: center; gap: 7px; padding: 12px 10px 0 8px; }
+.kb-lane-head { cursor: grab; position: relative; display: flex; align-items: center; gap: 7px; padding: 12px 10px 0 8px; }
 .kb-lane-head h2 { margin: 0; font-size: 14px; font-weight: 650; color: var(--ink); line-height: 1.4; overflow-wrap: anywhere; }
 .lane-dot, .task-state i { width: 7px; height: 7px; border-radius: 50%; background: var(--lane-color); flex: none; }
 .drag-handle { cursor: grab; padding: 3px 0; color: var(--muted); display: inline-flex; }

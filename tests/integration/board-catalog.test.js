@@ -126,6 +126,11 @@ test('global HTTP and the board-specific UI URL negotiate MCP and enforce their 
     )
     const created = await global.ok('task_create', { board_id: a.board_id, title: 'Checked via HTTP' })
     expect((await pinned.ok('task_get', { id: created.id })).title).toBe('Checked via HTTP')
+    const architecture = await global.ok('record_create', {board_id:a.board_id, section:'SAD', title:'HTTP interface', references:['task:' + created.id]})
+    expect((await pinned.ok('project_graph')).edges).toContainEqual({
+      source:'record:' + architecture.id, target:'task:' + created.id, relation:'references', origins:['metadata']
+    })
+    expect((await global.ok('progress_get',{board_id:b.board_id})).series.at(-1).scope).toBe(0)
     const history = await pinned.ok('history_list', { type: 'task', entity_id: created.id })
     expect(history.entries[0]).toMatchObject({ source: 'mcp', actor: 'HTTP planner' })
     await global.ok('task_create', { board_id: b.board_id, title: 'Separate offline board' })

@@ -18,6 +18,9 @@ import { workspaceClient } from './client.js'
 import { skillPath } from './skill.js'
 import { agentInstructions } from '../server/filesystem/defaults.js'
 import { createCatalog, normalizeBoardName } from '../server/catalog.js'
+import { projectNetwork } from '../server/project-network.js'
+import { scheduleFor } from '../shared/schedule.js'
+import { sectionsFor } from '../shared/records.js'
 import { openStorage } from '../server/storage.js'
 import { error } from '../server/filesystem/metadata.js'
 import { createManagedBoard } from './boards.js'
@@ -38,7 +41,7 @@ export async function createBoardMcp({
     : 'Find the intended board with board_list or board_resolve. Use board_create to create a named board. Pass its board_id on every task, plan and history call. Confirm the target with workspace_status.'
   const instructions =
     selectionInstructions +
-    ' MCP works with the UI closed. Use a stable as_actor for attribution. Claim before implementation and submit for review.'
+    ' MCP works with the UI closed. Discover document sections with record_section_list, inspect Markdown links with project_graph, and read gantt_get or progress_get for scheduling and progress. Use a stable as_actor for attribution. Claim before implementation and submit for review.'
   const session = randomUUID()
   const server = new McpServer({ name: 'mkanban', version }, { instructions, capabilities: { tools: {} } })
 
@@ -247,6 +250,7 @@ export async function createBoardMcp({
     const client = local ?? (await workspaceClient(target.root))
     await client.storage.assertBoardId(target.expectedBoardId)
     return run({
+      boardId:client.storage.readBoardId,
       async state() {
         const snapshot = await (local ? local.service.state() : client.state())
         // A pre-ADR UI can still serve task resources during an upgrade.
@@ -280,12 +284,15 @@ export async function createBoardMcp({
       ]
     }
   }
-  for (const key of ['board', 'agents', 'templates', 'records', 'diagnostics', 'dependencies', 'guide']) {
+  for (const key of ['board', 'agents', 'templates', 'records', 'diagnostics', 'dependencies', 'guide', 'graph', 'sections', 'gantt']) {
     server.registerResource(key, base + key, { description: 'Current workspace ' + key }, async (uri) =>
       readProject(
         async (p) => {
           if (key === 'guide') return contents(uri, await p.guide())
           const s = await p.state()
+          if (key === 'graph') return contents(uri, projectNetwork(s, await p.boardId(), await p.guide()))
+          if (key === 'sections') return contents(uri, sectionsFor(s.board))
+          if (key === 'gantt') return contents(uri, scheduleFor(s.tasks))
           return contents(
             uri,
             key === 'dependencies' ? Object.fromEntries(s.tasks.map((t) => [t.id, t.dependencies])) : s[key]

@@ -1,4 +1,5 @@
 import MarkdownIt from 'markdown-it'
+import { linkedFile, wikiLinks, wikiTarget } from '../../../shared/markdown-links.js'
 
 const renderer = new MarkdownIt({ html: false, linkify: false })
 renderer.core.ruler.after('inline', 'task_checkboxes', state => {
@@ -22,6 +23,48 @@ renderer.core.ruler.after('inline', 'task_checkboxes', state => {
     checkbox.content = '<input type="checkbox" aria-label="' + (state.env.readOnly ? 'Checklist item' : 'Task checklist item') + '" ' + attribute + checked + '>'
     first.content = first.content.slice(3)
     token.children.unshift(checkbox)
+  }
+})
+renderer.core.ruler.after('inline', 'project_links', state => {
+  if (!state.env.file) return
+  function linkToNode(token, key) {
+    token.attrSet('href', '#/network?node=' + encodeURIComponent(key))
+    if (state.env.newTab) {
+      token.attrSet('target', '_blank')
+      token.attrSet('rel', 'noopener')
+    }
+  }
+  for (const block of state.tokens) {
+    if (!block.children) continue
+    let inLink = false
+    block.children = block.children.flatMap(token => {
+      if (token.type === 'link_open') {
+        inLink = true
+        const target = linkedFile(token.attrGet('href'), state.env.file)
+        if (target) linkToNode(token, target)
+      } else if (token.type === 'link_close') inLink = false
+      if (inLink || token.type !== 'text' || !token.content.includes('[[')) return [token]
+      let offset = 0
+      const tokens = []
+      function addText(content) {
+        const text = new state.Token('text', '', 0)
+        text.content = content
+        tokens.push(text)
+      }
+      for (const match of token.content.matchAll(wikiLinks)) {
+        const key = wikiTarget(match[1], state.env.resolveId?.(match[1]))
+        if (!key) continue
+        addText(token.content.slice(offset,match.index))
+        const link = new state.Token('link_open', 'a', 1)
+        linkToNode(link, key)
+        tokens.push(link)
+        addText(match[2] || match[1])
+        tokens.push(new state.Token('link_close', 'a', -1))
+        offset = match.index + match[0].length
+      }
+      addText(token.content.slice(offset))
+      return tokens
+    })
   }
 })
 export const renderMarkdown = (source, options = {}) => renderer.render(source || '', options)
