@@ -1,6 +1,8 @@
 import { z } from 'zod'
 import { entityTarget } from './activity.js'
-import { recordIdPattern, recordStatuses } from '../shared/records.js'
+import { defaultSections, recordIdPattern, recordStatuses, sectionIdPattern, referencePattern, statusesFor } from '../shared/records.js'
+import { scheduleFor } from '../shared/schedule.js'
+import { summarize } from '../shared/reporting.js'
 
 export const id = z
   .string()
@@ -17,7 +19,10 @@ const kind = z.enum(['pending', 'active', 'blocked', 'review', 'completed', 'can
 const priority = z.enum(['none', 'low', 'medium', 'high', 'critical'])
 const taskType = z.enum(['feature', 'bug', 'refactoring', 'documentation', 'test', 'research', 'chore'])
 const date = z.iso.date().nullable().optional()
+const references = z.array(z.string().regex(referencePattern)).optional()
+  .describe('Complete list of typed links from this document, e.g. record:ADR-0001, task:TASK-…, template:feature, guide:AGENTS')
 const taskFields = {
+  references, blocked_reason:z.string().nullable().optional(),
   title: text.optional(),
   type: taskType.optional(),
   priority: priority.optional(),
@@ -130,35 +135,66 @@ for (const [collection, singular] of [
     { readOnly: true, target: (args) => entityTarget(collection, args?.id) }
   )
 }
-const recordId = z.string().regex(recordIdPattern).describe('Board-local decision ID such as ADR-0001')
+const sectionId = z.string().regex(sectionIdPattern).describe(
+  'Immutable section prefix. Built-in prefixes include ' + defaultSections.map(section => section.id).join(', ') + '.'
+)
+const recordId = z.string().regex(recordIdPattern).describe('Board-local document ID such as SDD-0001 or SRS-0001')
+tool('record_section_list', 'Discover record sections, document counts and their available statuses.', {}, async p => {
+  const s = await p.state()
+  return {sections:s.board.record_sections.map(section => ({...section, count:s.records.filter(r => r.section === section.id).length,
+    statuses:Object.keys(statusesFor(section.id))}))}
+}, {readOnly:true})
+mutation('record_section_create', 'Register a document section and its numbering prefix.', 'sections', 'create',
+  {id:sectionId, name:text, description:z.string().optional()})
+mutation('record_section_update', 'Rename a section or edit its description.', 'sections', 'update',
+  {id:sectionId, name:text.optional(), description:z.string().optional()})
+mutation('record_section_delete', 'Remove an empty custom section.', 'sections', 'delete', {id:sectionId})
+tool('project_graph', 'Get the board-wide directed JSON graph of Markdown tasks, records, templates and the workspace guide. Includes statuses, blockers, dependencies, references and unresolved targets.',
+  {}, p => p.graph(), {readOnly:true})
+tool('gantt_get', 'Read scheduled and unscheduled tasks with their dates, dependencies, warnings and revisions.', {},
+  async p => scheduleFor((await p.state()).tasks), {readOnly:true})
+tool('progress_get', 'Read daily UTC burn-up and burn-down from observed history. Each point gives scope, completed and remaining work. Cancelled work is excluded.', {
+  unit:z.enum(['tasks','points']).optional(), from:z.iso.date().optional(), to:z.iso.date().optional()
+}, (p,args) => p.progress(args), {readOnly:true})
+tool('project_overview', 'Read current board totals, blockers, estimates, overdue work and active claims.', {},
+  async p => { const s = await p.state(); return summarize(s.tasks,s.board?.columns ?? []) }, {readOnly:true})
+tool('workspace_guide', 'Read this board’s Markdown guide for agents.', {}, async p => ({body:await p.guide()}), {readOnly:true, target:() => ({type:'guide',id:'AGENTS'})})
+tool('column_list', 'List board columns in display order, with workflow kinds and WIP limits.', {},
+  async p => ({columns:(await p.state()).board.columns}), {readOnly:true})
+tool('column_get', 'Read a board column by ID.', {id}, async (p,args) => find((await p.state()).board.columns,args.id), {readOnly:true})
+mutation('column_move', 'Move a column before another column, or omit before_id to move to the end.', 'columns','move',
+  {id, before_id:id.nullable().optional()})
+mutation('task_schedule','Set the start and due date on the task shown in Kanban and Gantt. Supply null to clear a date.', 'tasks','update',
+  {id, revision, start_date:z.iso.date().nullable(), due_date:z.iso.date().nullable()})
 const recordFields = {
   title: text,
-  status: z.enum(recordStatuses).optional().describe('Defaults to pending on creation'),
-  rationale: text.describe('Reason for the current status. Supply a reason whenever the status changes.'),
-  dependencies: z.array(recordId).optional().describe('Complete list of prerequisite decisions on this board'),
-  body: z.string().optional().describe('Markdown decision notes, such as context, alternatives and consequences')
+  references,
+  status: z.enum(recordStatuses).optional().describe('ADR: pending (default), adopted, rejected. Other sections: draft (default), published, archived.'),
+  rationale: z.string().optional().describe('Required for a new ADR and each ADR status change.'),
+  dependencies: z.array(recordId).optional().describe('Complete list of prerequisite record IDs on this board'),
+  body: z.string().optional().describe('Markdown body without front matter')
 }
-tool('record_list', 'Search the decision journal by ID, title, rationale or notes. Returns summaries in descending ADR number order.', {
-  query: text.optional(), status: z.enum(recordStatuses).optional(),
+tool('record_list', 'Search records across sections or filter by section, status and text.', {
+  query: text.optional(), section:sectionId.optional(), status: z.enum(recordStatuses).optional(),
   offset: z.number().int().nonnegative().default(0), limit: z.number().int().min(1).max(200).default(50)
-}, async (p, {query, status, offset, limit}) => {
+}, async (p, {query, section, status, offset, limit}) => {
   const term = query?.toLowerCase()
-  const records = (await p.state()).records.filter(adr => (!status || adr.status === status) &&
-    (!term || [adr.id, adr.title, adr.rationale, adr.body].some(value => value.toLowerCase().includes(term))))
+  const records = (await p.state()).records.filter(adr => (!section || adr.section === section) && (!status || adr.status === status) &&
+    (!term || [adr.id, adr.title, adr.rationale, adr.body].some(value => value?.toLowerCase().includes(term))))
   return {total: records.length, records: records.slice(offset, offset + limit).map(
-    ({id, title, status, rationale, dependencies, dependents, revision}) =>
-      ({id, title, status, rationale, dependencies, dependents, revision}))}
+    ({id, section, title, status, rationale, dependencies, dependents, references = [], revision}) =>
+      ({id, section, title, status, rationale, dependencies, dependents, references, revision}))}
 }, {readOnly:true})
-tool('record_get', 'Read an ADR, its Markdown notes, status rationale, prerequisites, dependents and revision.', {
+tool('record_get', 'Read a record, its Markdown, section, status, references, prerequisites, dependents and revision.', {
   id:recordId
 }, async (p,args) => find((await p.state()).records, args.id), {
   readOnly:true, target:args => entityTarget('records',args?.id)
 })
-mutation('record_create', 'Create an ADR and allocate its permanent number. Supply the decision title and status rationale.',
-  'records', 'create', recordFields)
-mutation('record_update', 'Update an ADR using its last-read revision. Include rationale when changing status.',
+mutation('record_create', 'Create a numbered Markdown record in a section. Omitting section creates an ADR and requires a rationale.',
+  'records', 'create', {...recordFields, section:sectionId.optional()})
+mutation('record_update', 'Update a record using its last-read revision. Explain changes to an ADR status.',
   'records', 'update', {...recordFields, title:text.optional(), rationale:recordFields.rationale.optional(), id:recordId, revision})
-mutation('record_delete', 'Delete an unreferenced ADR using its revision. Its history and number are retained.',
+mutation('record_delete', 'Delete an unreferenced record at its revision. Its history and number are retained.',
   'records', 'delete', {id:recordId, revision})
 tool(
   'dependencies_get',
@@ -293,7 +329,7 @@ for (const [name, resource, fields, required, deleteFields] of [
     'column',
     'columns',
     columnFields,
-    { id, name: text },
+    { id:id.optional(), name: text },
     { move_to: id.optional().describe('Explicit destination for tasks in the removed column') }
   ],
   ['template', 'templates', templateFields, { id }, {}]
@@ -329,6 +365,7 @@ tool(
           body: z.string().max(100000),
           type: taskType.optional(),
           priority: priority.optional(),
+          start_date:date, due_date:date, story_points:taskFields.story_points, references,
           depends_on: z.array(id).optional().describe('Prerequisite keys in this plan'),
           dependencies: z.array(id).optional().describe('Existing workspace task IDs')
         })
@@ -342,7 +379,7 @@ tool(
   'history_list',
   'Inspect chronological workspace activity. Returns newest entries first, field-level before/after changes and a pagination cursor. Set calls to include reads, failures and no-ops.',
   {
-    type: z.enum(['task', 'board', 'column', 'agent', 'template', 'record', 'file']).optional(),
+    type: z.enum(['task', 'board', 'column', 'agent', 'template', 'record', 'section', 'guide', 'file']).optional(),
     entity_id: id.optional(),
     source: z.enum(['mcp', 'cli', 'web', 'api', 'external', 'system', 'import']).optional(),
     actor: text.optional().describe('Filter by actor name'),

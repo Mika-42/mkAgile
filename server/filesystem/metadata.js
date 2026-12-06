@@ -1,7 +1,7 @@
 import matter from 'gray-matter'
 import yaml from 'js-yaml'
 import { createHash } from 'node:crypto'
-import { recordIdPattern, recordStatuses } from '../../shared/records.js'
+import { recordIdPattern, sectionIdPattern, originalDefaultSections, sectionOf, statusesFor, referencePattern } from '../../shared/records.js'
 
 export function error(status, code, message, details) {
   return Object.assign(new Error(message), { status, code, details })
@@ -65,6 +65,12 @@ export function validateBoard(board) {
   validateTree(board)
   requireField(record(board) && board.schema_version === 1, 'Unsupported board schema_version.')
   requireField(filled(board.name) && (board.description == null || typeof board.description === 'string'), 'Invalid board name or description.')
+  // Old board files with an explicit list only had to declare the original sections.
+  const sections = board.record_sections ?? originalDefaultSections
+  requireField(Array.isArray(sections) && sections.every(s => record(s) && typeof s.id === 'string' &&
+    sectionIdPattern.test(s.id) && filled(s.name) && typeof s.description === 'string'), 'Invalid record section.')
+  uniqueIds(sections, 'section')
+  requireField(originalDefaultSections.every(({id}) => sections.some(s => s.id === id)), 'Keep the ADR and SAD sections.')
   requireField(board.default_claim_minutes == null || positiveInt(board.default_claim_minutes), 'default_claim_minutes must be a positive integer.')
   requireField(Array.isArray(board.columns) && board.columns.every(record), 'columns must be an array of objects.')
   uniqueIds(board.columns, 'column')
@@ -97,6 +103,7 @@ export function validateTask(task) {
   requireField(record(task), 'Task metadata must be an object.')
   validateId(task.id)
   validateId(task.status)
+  validateReferences(task.references)
   requireField(filled(task.title) && types.includes(task.type) && priorities.includes(task.priority), 'Invalid task title, type or priority.')
   requireField(Number.isFinite(task.position), 'position must be a finite number.')
   requireField(strings(task.tags) && strings(task.dependencies), 'tags and dependencies must be arrays of strings.')
@@ -118,17 +125,26 @@ export function validateTask(task) {
   return task
 }
 
+export function validateReferences(references) {
+  if (references === undefined) return
+  requireField(Array.isArray(references) && references.every(key => typeof key === 'string' && referencePattern.test(key))
+    && new Set(references).size === references.length, 'Use distinct typed project references such as record:ADR-0001.')
+}
+
 export function validateRecord(adr) {
   validateTree(adr)
-  requireField(record(adr) && recordIdPattern.test(validateId(adr.id)), 'Expected a decision ID such as ADR-0001.')
-  requireField(filled(adr.title), 'Provide a decision title.')
-  requireField(!('dependents' in adr), 'dependents is computed from other decisions.')
-  requireField(recordStatuses.includes(adr.status), 'Choose pending, adopted or rejected.')
-  requireField(filled(adr.rationale), 'Explain the reason for the current decision status.')
+  requireField(record(adr) && recordIdPattern.test(validateId(adr.id)), 'Expected a record ID such as ADR-0001 or SAD-0001.')
+  const section = sectionOf(adr)
+  requireField(section === adr.id.split('-')[0], 'The section must match the record ID.')
+  requireField(filled(adr.title), 'Provide a record title.')
+  requireField(!('dependents' in adr), 'dependents is computed from other records.')
+  requireField(Object.hasOwn(statusesFor(section), adr.status), 'Invalid status for this record section.')
+  requireField(section === 'ADR' ? filled(adr.rationale) : adr.rationale == null || typeof adr.rationale === 'string', 'Invalid record rationale.')
+  validateReferences(adr.references)
   requireField(Array.isArray(adr.dependencies) && adr.dependencies.every(id =>
-    typeof id === 'string' && recordIdPattern.test(id)), 'Dependencies must be decision IDs.')
-  requireField(new Set(adr.dependencies).size === adr.dependencies.length, 'Each decision dependency must be unique.')
-  requireField(utc(adr.created_at) && utc(adr.updated_at), 'Invalid decision timestamps.')
+    typeof id === 'string' && recordIdPattern.test(id)), 'Dependencies must be record IDs.')
+  requireField(new Set(adr.dependencies).size === adr.dependencies.length, 'Each record dependency must be unique.')
+  requireField(utc(adr.created_at) && utc(adr.updated_at), 'Invalid record timestamps.')
   return adr
 }
 

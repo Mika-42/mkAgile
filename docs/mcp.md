@@ -61,20 +61,30 @@ Inspect tools/list for the exact required fields, types and allowed values. Tool
 | Tools | Use |
 | --- | --- |
 | board_list, board_resolve, board_create | Search the local catalog, resolve an exact name or ID, or create a named centrally stored board. Creation is available on global connections. |
+| project_list, project_create, project_update, project_delete | On a global connection, list the library, create or rename a project, or delete its grouping. Deleting a project keeps its boards. |
+| board_set_project, board_archive, board_restore | On a global connection, move a board by project_id (null ungroups it), or archive and restore its catalog entry. |
+| project_history | Read catalog activity and before/after values using before/limit pagination. Board history continues to cover changes to a board’s name and content. |
 | workspace_status, board_update | Inspect configuration, counts, connectivity and diagnostics. Change project name, description, lease duration or ordered column IDs. |
 | plan_apply | Create a persisted plan of up to 200 tasks per call, with stable keys and prerequisites. Retry or extend a plan using the same plan_id. |
-| record_list, record_get | Search decision titles, rationale and notes or filter by status. Read an ADR including Markdown, revision, prerequisites and dependents. |
-| record_create, record_update, record_delete | Write a decision, explain its status, link ADRs or delete an unreferenced record. Use the last-read revision for edits and deletion. |
+| record_section_list, record_section_create, record_section_update, record_section_delete | Discover built-in sections (ADR, SAD, SDD, SRS), custom sections, statuses and counts. Add a prefix, rename a section, or remove an empty custom section. |
+| record_list, record_get | Filter documents by section, status and text. Read Markdown, references, revision, prerequisites and dependents. |
+| record_create, record_update, record_delete | Create or edit any section’s documents, link them to cards and records, or delete an unreferenced document. ADR status changes require a rationale. Use the last-read revision for edits and deletion. |
 | history_list | Query changes or include read-only tool calls and failed attempts using calls=true. Filter by entity, source, actor and cursor. |
-| column_create, column_update, column_delete | Manage columns, colors, kinds, WIP and claimability. Supply move_to for a deliberate migration before deletion. |
+| column_list, column_get, column_create, column_update, column_move, column_delete | Inspect ordered columns. Manage names, colors, kinds, WIP and claimability. Supply before_id to move a column before another, or omit it to move to the end. Supply move_to for a deliberate migration before deletion. |
 | task_list, task_get | Search and filter work. List supports offset/limit and agent-aware availability. Get returns the Markdown body and revision. |
 | task_create, task_update, task_move, task_delete | Create from fields or a template, edit content, set dependencies, assign, schedule, reorder or delete. Updates, moves and deletes require the revision you read. |
+| project_graph | Export directed JSON for every managed Markdown document. Each node has a typed key, path and properties. Each edge has a source, target, relation and origins. |
+| gantt_get, task_schedule | Read scheduled and unscheduled cards or update a task’s start and due dates at its last-read revision. |
+| project_overview, progress_get | Read current board totals or the daily UTC series for scope, completed and remaining work. Progress accepts unit (tasks or points) and optional inclusive from/to dates. |
+| workspace_guide | Read the board’s Markdown instructions. |
 | dependencies_get | Read graph edges, blocked state and warnings for one task or the workspace. |
 | claim_next, task_claim, task_renew, task_release | Select work atomically or reserve one task. Retain the returned token. Renew with both agent and token before expiration. |
 | task_submit, task_block | Send work to review with notes and test_results, or release a blocked task with its reason. |
 | task_approve, task_reject, task_recover, task_resolve | Supervisor workflow for review, feedback, expired leases and blockers. |
 | agent_list, agent_get, agent_create, agent_update, agent_delete | Manage worker identities, skills, colors and concurrent reservation limits. |
 | template_list, template_get, template_create, template_update, template_delete | Manage Markdown bodies and metadata defaults. |
+
+On the global connection, `board_create`, `board_list` and `board_resolve` accept an optional `project_id`. Each project can have its own board named Planning. Use `project_list` to discover project IDs and the returned `board_id` for operations on a board. Archives retain their files and are listed in `project_list`. Restore one before addressing it through the global catalog. Board-pinned MCP connections remain scoped to their board.
 
 ## Example conversation with tools
 
@@ -107,6 +117,6 @@ The result maps each key to a real task ID and reports created and existing coun
 
 Read `mkanban://boards` for catalog discovery. With a pinned workspace or a single declared local board root, `mkanban://workspace/` exposes board, agents, templates, dependencies, diagnostics (JSON) and guide (the workspace AGENTS.md). Resource templates tasks/{id}, agents/{id} and templates/{id} return individual JSON records. On a shared global connection, tools such as `task_get` accept an explicit board_id. Task details include the body, revision, derived flags and redacted claim.
 
-The selected workspace also exposes `mkanban://workspace/records` and `mkanban://workspace/records/{id}`. Use `history_list` with `type: "record"` and the ADR’s `entity_id` for its earlier versions. [Decision journal examples](records.md)
+The selected workspace also exposes JSON resources `mkanban://workspace/graph`, `mkanban://workspace/sections`, `mkanban://workspace/gantt`, `mkanban://workspace/records` and `mkanban://workspace/records/{id}`. Use `history_list` with `type: "record"` and the ADR’s `entity_id` for its earlier versions. [Decision journal examples](records.md)
 
 Hosts that support MCP prompts can invoke `plan_project` with a `brief`, or `work_on_task` with a registered `agent` ID. The host executes the workflow returned by the prompt. `mkanban skill` prints the bundled planning instructions for other skill loaders. Use `as_actor` for a stable worker name across tool calls. See [history and attribution](history.md).

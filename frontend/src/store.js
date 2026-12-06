@@ -1,8 +1,10 @@
 import { defineStore } from 'pinia'
 import { ref } from 'vue'
 
-async function request(method, path, input, actor) {
-  const response = await fetch('/api' + path, {
+const boardId = new URLSearchParams(location.search).get('board')
+const boardApi = boardId ? '/api/b/' + encodeURIComponent(boardId) : '/api'
+async function request(method, path, input, actor, base = boardApi) {
+  const response = await fetch(base + path, {
     method,
     cache: 'no-store',
     headers: {
@@ -24,6 +26,7 @@ async function request(method, path, input, actor) {
 
 export const useWorkspace = defineStore('workspace', () => {
   const board = ref(null)
+  const catalogOnly = ref(false)
   const tasks = ref([])
   const agents = ref([])
   const templates = ref([])
@@ -49,6 +52,7 @@ export const useWorkspace = defineStore('workspace', () => {
   let sequence = 0
   let applied = 0
   let stream, debounce, clock, dismissal
+  let connectionRun = 0, starting = false
 
   function setTheme(value) {
     theme.value = value === 'dark' ? 'dark' : 'light'
@@ -68,6 +72,7 @@ export const useWorkspace = defineStore('workspace', () => {
       const state = await request('GET', '/state')
       if (round < applied) return
       applied = round
+      catalogOnly.value = Boolean(state.catalog_only)
       board.value = state.board
       tasks.value = state.tasks
       agents.value = state.agents
@@ -88,11 +93,16 @@ export const useWorkspace = defineStore('workspace', () => {
     return result
   }
 
-  function connect() {
-    if (stream) return
+  async function connect() {
+    if (stream || starting) return
+    const run = ++connectionRun
+    starting = true
     setTheme(theme.value)
-    reload()
-    stream = new EventSource('/api/events')
+    await reload()
+    if (run !== connectionRun) return
+    starting = false
+    if (catalogOnly.value) return
+    stream = new EventSource(boardApi + '/events')
     stream.onopen = () => { connected.value = true; historyVersion.value++; reload() }
     stream.onerror = () => { connected.value = false }
     stream.onmessage = event => {
@@ -111,6 +121,9 @@ export const useWorkspace = defineStore('workspace', () => {
   }
 
   function disconnect() {
+    connectionRun++
+    starting = false
+    connected.value = false
     stream?.close()
     stream = null
     clearTimeout(debounce)
@@ -119,9 +132,20 @@ export const useWorkspace = defineStore('workspace', () => {
     clearInterval(clock)
   }
 
+  function resolveDocumentId(id) {
+    const keys = []
+    for (const [type, items] of [['task', tasks.value], ['record', records.value], ['template', templates.value]]) {
+      if (items.some(item => item.id === id)) keys.push(type + ':' + id)
+    }
+    if (id === 'AGENTS') keys.push('guide:AGENTS')
+    return keys
+  }
   function openTask(task) { editor.value = { id: task.id, status: task.status } }
   function newTask(status) { editor.value = { id: null, status: status || board.value?.columns[0]?.id } }
   function closeEditor() { editor.value = null }
-  return { board, tasks, agents, templates, records, diagnostics, workspace, editor, message, loadError,
-    history, historyVersion, connectionInfo, actor, setActor, loaded, connected, theme, connect, disconnect, reload, mutate, notify, setTheme, openTask, newTask, closeEditor }
+  function library(method = 'GET', path = '', data) {
+    return request(method, '/library' + path, data, actor.value, '/api')
+  }
+  return { board, catalogOnly, library, tasks, agents, templates, records, diagnostics, workspace, editor, message, loadError,
+    resolveDocumentId, get:(path) => request('GET',path), history, historyVersion, connectionInfo, actor, setActor, loaded, connected, theme, connect, disconnect, reload, mutate, notify, setTheme, openTask, newTask, closeEditor }
 })

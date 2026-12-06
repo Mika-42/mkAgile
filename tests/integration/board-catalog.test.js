@@ -117,6 +117,10 @@ test('global HTTP and the board-specific UI URL negotiate MCP and enforce their 
     expect((await global.client.listTools()).tools.some((tool) => tool.name === 'board_create')).toBe(true)
     expect((await global.ok('board_list')).boards.map((board) => board.name)).toEqual(['First', 'Second'])
     expect((await pinned.ok('board_list')).boards.map((board) => board.board_id)).toEqual([a.board_id])
+    expect((await pinned.client.listTools()).tools.some(tool => tool.name === 'project_list')).toBe(false)
+    const group = await global.ok('project_create',{name:'HTTP group'})
+    await global.ok('board_set_project',{board_id:b.board_id,project_id:group.project_id})
+    expect((await global.ok('board_list',{project_id:group.project_id})).boards.map(x => x.board_id)).toEqual([b.board_id])
     expect(
       (await pinned.call('task_create', { board_id: b.board_id, title: 'Must refuse' })).structuredContent
         .error.code
@@ -126,6 +130,11 @@ test('global HTTP and the board-specific UI URL negotiate MCP and enforce their 
     )
     const created = await global.ok('task_create', { board_id: a.board_id, title: 'Checked via HTTP' })
     expect((await pinned.ok('task_get', { id: created.id })).title).toBe('Checked via HTTP')
+    const architecture = await global.ok('record_create', {board_id:a.board_id, section:'SAD', title:'HTTP interface', references:['task:' + created.id]})
+    expect((await pinned.ok('project_graph')).edges).toContainEqual({
+      source:'record:' + architecture.id, target:'task:' + created.id, relation:'references', origins:['metadata']
+    })
+    expect((await global.ok('progress_get',{board_id:b.board_id})).series.at(-1).scope).toBe(0)
     const history = await pinned.ok('history_list', { type: 'task', entity_id: created.id })
     expect(history.entries[0]).toMatchObject({ source: 'mcp', actor: 'HTTP planner' })
     await global.ok('task_create', { board_id: b.board_id, title: 'Separate offline board' })

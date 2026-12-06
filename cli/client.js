@@ -48,6 +48,7 @@ export async function workspaceClient(workspace, identity = {source:'cli'}, expe
   }
   return {
     storage,
+    port,
     online,
     connectionInfo: () => request('workspace'),
     async state(agent) {

@@ -35,7 +35,21 @@ The browser opens on 127.0.0.1:7331 by default. **Settings → MCP connection** 
 mkanban --workspace /path/to/project --port 8080 --no-open
 ```
 
-To distribute a local npm archive, run `npm pack` in the source checkout. Install it with `npm install -g ./mkanban-1.4.0.tgz`. The package ships the built interface, fonts and planning skill. After upgrading, run `mkanban skill install`, reconnect MCP in the host and restart any UI or HTTP listener from the previous version.
+To distribute a local npm archive, run `npm pack` in the source checkout. Install it with `npm install -g ./mkanban-1.5.0.tgz`. The package ships the built interface, fonts and planning skill. After upgrading, run `mkanban skill install`, reconnect MCP in the host and restart any UI or HTTP listener from the previous version. Use version 1.5 or later for boards opened with this version, whose journal includes the workspace guide.
+
+## Projects and boards
+
+Open **Projects** in the sidebar of any board, or start the library from any directory.
+
+```sh
+mkanban projects
+```
+
+Choose **New project**, then **+ Board** in its section. A project can contain multiple boards. Boards registered in earlier versions appear under **Ungrouped boards**. Click a board to open its Kanban in the same browser tab. MKanban connects to the current board server or starts it locally on demand.
+
+Use the menu beside a project to rename or delete it. Deleting a project returns its active boards to **Ungrouped boards** and keeps their contents and history. Each board has a menu to rename it, move it between projects or archive it. Restore archived boards at the bottom of the library. **Project activity** shows changes to grouping, project names and archive state. Renaming a board also appears in its own **History**.
+
+![Five Kanban boards grouped into two projects in the MKanban library](docs/images/project-library.png)
 
 ## First task
 
@@ -44,11 +58,13 @@ To distribute a local npm archive, run `npm pack` in the source checkout. Instal
 3. Run `mkanban task claim-next --agent WORKER --json` in the same workspace. Save the returned task ID and token. Use `mkanban task show ID --json` to retrieve the body, metadata and revision.
 4. After implementing and testing the task, run `mkanban task submit ID --token TOKEN --test-results "Results of your tests"`. The supervisor can approve the task from its detail panel. This unlocks tasks waiting for its completion.
 
-On the board, choose **Add column** after the last column, enter a name and press Enter. You can type the next column name immediately. **New column** in the toolbar opens the same field on a wide board.
+On the board, choose **Add column** after the last column, enter a name and press Enter. Press Enter to add another column. Drag a column by its header to reorder the board. **New column** in the toolbar opens the same field on a wide board.
 
 Use **Gantt** to view tasks with both dates. Drag a bar or its edge to change dates, or open the task to type precise values. Schedule warnings identify prerequisite dates that overlap. **Overview** reports counts, completion, points and agent workloads from the current files. **Settings** manages column order, WIP limits, lease duration, templates and appearance.
 
-Open **Records → New decision** to add an architecture decision record (ADR). Choose **Pending**, **Adopted** or **Rejected** and explain why. Follow the links between decisions or expand **Decision history** for earlier rationales and authors. Agents can read and write the same Markdown records through MCP with the UI open or closed. [Decision journal](docs/records.md)
+**Records** includes architecture decisions (ADR), software architecture documents (SAD), software design documents (SDD) and software requirements specifications (SRS). Each section numbers its documents independently. You can also create a custom section. Use **Project links** on a card or document to connect it to another item. [Record sections and examples](docs/records.md)
+
+**Network** shows connections among the board’s Markdown files. Select a node to explore its incoming and outgoing links, or export the same JSON an agent receives from `project_graph`. **Progress** charts daily scope, completed and remaining work in tasks or story points. [Project network and progress](docs/project-views.md)
 
 ## Workspace and coordination
 
@@ -56,7 +72,7 @@ Each task lives at `.kanban/tasks/<id>.md`. Its YAML front matter holds the titl
 
 One process at a time owns coordinated writes. The open UI server accepts them on loopback. With the UI closed, the MCP tool acquires ownership for the duration of the call and operates directly on the same files. Both paths check revisions, dependencies, WIP and reservation limits. Use **History** for the workspace journal or open **Task history** on a card for its property changes. [History and attribution](docs/history.md)
 
-Version the board, its `identity.json`, agents, tasks, templates, decision records, history directory and generated agent guide. The generated .kanban/.gitignore excludes runtime discovery and temporary files. Agents working in several Git worktrees can use one registered board ID. Its workspace lock arbitrates claims.
+Version the board, its `identity.json`, agents, tasks, templates, records, history directory and generated agent guide. The generated .kanban/.gitignore excludes runtime discovery and temporary files. Agents working in several Git worktrees can use one registered board ID. Its workspace lock arbitrates claims.
 
 ## Development
 

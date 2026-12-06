@@ -27,19 +27,19 @@ async function save() {
     await store.mutate('PATCH','/board',form)
     editing.value=false
     error.value=''
-    store.notify('Project settings saved')
+    store.notify('Board settings saved')
   } catch (cause) { error.value=cause.message }
 }
 </script>
 <template>
   <div class="workspace-view">
     <header class="view-head"><h1>Settings</h1></header>
-    <section class="panel"><header class="panel-head"><h2>Project</h2></header>
+    <section class="panel"><header class="panel-head"><h2>Board</h2></header>
       <form class="panel-body" @input="editing=true" @submit.prevent="save">
-        <div class="fields"><label class="field">Project name<input required v-model.trim="form.name"></label>
+        <div class="fields"><label class="field">Board name<input required v-model.trim="form.name"></label>
           <label class="field">Default claim duration (minutes)<input type="number" step="1" min="1" required v-model.number="form.default_claim_minutes"></label>
           <label class="field wide">Description<textarea v-model="form.description"/></label></div>
-        <p v-if="error" role="alert">{{error}}</p><footer class="form-foot"><button class="primary-action">Save project</button></footer>
+        <p v-if="error" role="alert">{{error}}</p><footer class="form-foot"><button class="primary-action">Save board</button></footer>
       </form>
     </section>
     <ColumnSettings :focus-id="route.query.column"/><TemplateSettings/>

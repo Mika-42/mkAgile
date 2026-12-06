@@ -5,16 +5,17 @@ import App from './App.vue'
 import './base.css'
 
 const views = import.meta.glob('./views/*.vue')
-const pages = ['Overview', 'Kanban', 'Gantt', 'Tasks', 'Agents', 'Records', 'History', 'Settings']
+const pages = ['Projects','Overview', 'Kanban', 'Gantt', 'Tasks', 'Agents', 'Records', 'Network', 'Progress', 'History', 'Settings']
 const router = createRouter({
   history: createWebHashHistory(),
   routes: [
-    { path: '/', redirect: '/kanban' },
+    { path: '/', redirect: location.pathname === '/projects' ? '/projects' : '/kanban' },
     ...pages.map(name => ({
       path: '/' + name.toLowerCase(),
       name,
       component: views['./views/' + name + '.vue']
     })),
+    { path:'/records/:section', name:'Record section', component:views['./views/RecordSection.vue'], props:true },
     { path: '/:pathMatch(.*)*', redirect: '/kanban' }
   ]
 })

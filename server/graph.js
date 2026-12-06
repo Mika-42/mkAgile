@@ -1,4 +1,6 @@
-// Task and decision graphs both point from an item to its prerequisites.
+import { sectionsFor, sectionOf } from '../shared/records.js'
+
+// Task and record graphs both point from an item to its prerequisites.
 export function dependencyGraph(tasks) {
   const byId = new Map(tasks.map(task => [task.id, task]))
   const dependents = new Map(tasks.map(task => [task.id, []]))
@@ -153,15 +155,18 @@ export function describeState(raw, workspace, agentId, now = Date.now()) {
   })
   const journal = raw.records ?? []
   const links = dependencyGraph(journal)
+  const sections = sectionsFor(raw.board)
   const records = journal.map(adr => {
     const file = 'records/' + adr.id + '.md'
-    if (links.cycles.has(adr.id)) diagnostics.push({file, message:'Decision dependency cycle.'})
+    if (links.cycles.has(adr.id)) diagnostics.push({file, message:'Record dependency cycle.'})
     for (const id of adr.dependencies) {
-      if (!links.byId.has(id)) diagnostics.push({file, message:'Missing decision ' + id + '.'})
+      if (!links.byId.has(id)) diagnostics.push({file, message:'Missing record ' + id + '.'})
     }
-    return {...adr, dependents:links.dependents.get(adr.id)}
+    const section = sectionOf(adr)
+    if (!sections.some(s => s.id === section)) diagnostics.push({file, message:'Unknown record section ' + section})
+    return {...adr, section, dependents:links.dependents.get(adr.id)}
   }).sort((a,b) => b.id.length - a.id.length || b.id.localeCompare(a.id))
-  return { ...raw, workspace, tasks, records, diagnostics }
+  return { ...raw, board:raw.board && {...raw.board, record_sections:sections}, workspace, tasks, records, diagnostics }
 }
 
 export function comparePosition(left, right) {

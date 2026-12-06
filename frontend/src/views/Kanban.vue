@@ -92,12 +92,9 @@ watch([lanes, () => columns.value.map(col => col.id).join('|')], async () => {
   cleanup()
   await nextTick()
   if (!mounted || !lanes.value || instances.length) return
-  attach(lanes.value, { draggable: '.kb-lane', handle: '.drag-handle', direction: 'horizontal' }, async (event, next) => {
+  attach(lanes.value, { draggable: '.kb-lane', handle: '.kb-lane-head', filter: 'button, a, input', preventOnFilter:false, direction: 'horizontal' }, async (event, next) => {
     const id = event.item.dataset.status
-    const order = columns.value.filter(col => col.id !== id)
-    const index = next ? order.findIndex(col => col.id === next.dataset.status) : order.length
-    order.splice(index < 0 ? order.length : index, 0, columns.value.find(col => col.id === id))
-    await store.mutate('PATCH', '/board', { columns: order.map(col => col.id) })
+    await store.mutate('POST', '/board/columns/' + id + '/move', {before_id:next?.dataset.status ?? null})
   })
   for (const zone of lanes.value.querySelectorAll('.kb-dropsite')) {
     attach(zone, { group: 'tasks', draggable: '.kb-card', emptyInsertThreshold: 28 }, async (event, next, revision) => {

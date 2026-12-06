@@ -18,9 +18,12 @@ import { workspaceClient } from './client.js'
 import { skillPath } from './skill.js'
 import { agentInstructions } from '../server/filesystem/defaults.js'
 import { createCatalog, normalizeBoardName } from '../server/catalog.js'
+import { projectNetwork } from '../server/project-network.js'
+import { scheduleFor } from '../shared/schedule.js'
+import { sectionsFor } from '../shared/records.js'
 import { openStorage } from '../server/storage.js'
 import { error } from '../server/filesystem/metadata.js'
-import { createManagedBoard } from './boards.js'
+import { createManagedBoard, createProjectBoard } from './boards.js'
 
 export async function createBoardMcp({
   workspace,
@@ -35,10 +38,10 @@ export async function createBoardMcp({
   const pinnedRoot = workspace ? await realpath(workspace) : null
   const selectionInstructions = pinnedRoot
     ? 'This connection is pinned to one board. Confirm its name and board_id with workspace_status. Use the global mkanban mcp connection for other boards.'
-    : 'Find the intended board with board_list or board_resolve. Use board_create to create a named board. Pass its board_id on every task, plan and history call. Confirm the target with workspace_status.'
+    : 'Use project_list to discover projects and their boards. Supply project_id to board_list or board_resolve to narrow the search. Use board_create to create a named board. Pass its board_id on every task, plan and history call. Confirm the target with workspace_status.'
   const instructions =
     selectionInstructions +
-    ' MCP works with the UI closed. Use a stable as_actor for attribution. Claim before implementation and submit for review.'
+    ' MCP works with the UI closed. Discover document sections with record_section_list, inspect Markdown links with project_graph, and read gantt_get or progress_get for scheduling and progress. Use a stable as_actor for attribution. Claim before implementation and submit for review.'
   const session = randomUUID()
   const server = new McpServer({ name: 'mkanban', version }, { instructions, capabilities: { tools: {} } })
 
@@ -112,8 +115,8 @@ export async function createBoardMcp({
   }
   const identity = (asActor) =>
     attribution('mcp', asActor || actor || server.server.getClientVersion()?.name, session)
-  async function listBoards(query = '') {
-    if (!pinnedRoot) return catalog.list(query)
+  async function listBoards(query = '', projectId) {
+    if (!pinnedRoot) return catalog.list(query,undefined,projectId)
     const storage = local?.storage ?? (await openStorage(pinnedRoot))
     await storage.assertBoardId(expectedBoardId)
     const [board_id, name] = await Promise.all([
@@ -126,15 +129,18 @@ export async function createBoardMcp({
       : []
   }
 
+  const projectId = z.string().regex(/^project-[0-9a-f-]{36}$/)
+  const scope = pinnedRoot ? {} : {project_id:projectId.nullable().optional()}
+  const actorField = workspaceTools.get('workspace_status').schema.shape.as_actor
   const catalogTools = new Map([
     [
       'board_list',
       {
         description:
           'List registered boards or search their names. Returns stable board_id values, names, locations and availability without opening a board.',
-        schema: z.strictObject({ query: z.string().optional() }),
+        schema: z.strictObject({ query: z.string().optional(), ...scope }),
         readOnly: true,
-        run: async (args) => ({ boards: await listBoards(args.query) })
+        run: async (args) => ({ boards: await listBoards(args.query,args.project_id) })
       }
     ],
     [
@@ -142,10 +148,10 @@ export async function createBoardMcp({
       {
         description:
           'Find a board by exact name or ID. Pass the returned board_id on subsequent calls. Ambiguous names return candidates.',
-        schema: z.strictObject({ reference: z.string().min(1) }),
+        schema: z.strictObject({ reference: z.string().min(1), ...scope }),
         readOnly: true,
-        run: async ({ reference }) => {
-          if (!pinnedRoot) return catalog.lookup(reference)
+        run: async ({ reference, project_id }) => {
+          if (!pinnedRoot) return catalog.lookup(reference,false,project_id)
           const [board] = await listBoards()
           if (
             board &&
@@ -157,17 +163,38 @@ export async function createBoardMcp({
       }
     ]
   ])
-  if (!pinnedRoot)
+  if (!pinnedRoot) {
     catalogTools.set('board_create', {
       description:
         'Find or create a named board. New boards use the local central store. Returns a stable board_id. No project directory or UI needed.',
       schema: z.strictObject({
         name: z.string().trim().min(1).max(150),
-        as_actor: workspaceTools.get('workspace_status').schema.shape.as_actor
+        ...scope, as_actor:actorField
       }),
       readOnly: false,
-      run: (args) => createManagedBoard(catalog, args.name, identity(args.as_actor))
+      run: args => args.project_id === undefined ? createManagedBoard(catalog,args.name,identity(args.as_actor))
+        : createProjectBoard(catalog,args.name,args.project_id,identity(args.as_actor))
     })
+    catalogTools.set('project_list',{description:'List projects and their boards, including ungrouped, archived and unavailable boards.',schema:z.strictObject({}),readOnly:true,run:() => catalog.library()})
+    catalogTools.set('project_history',{description:'Read the project directory activity, including project names, board membership, archiving and restoration.',
+      schema:z.strictObject({before:z.number().int().positive().optional(),limit:z.number().int().min(1).max(100).optional()}),readOnly:true,run:args => catalog.history(args)})
+    for (const [action,description,fields] of [
+      ['create','Create a project to group boards.',{name:z.string().min(1)}],
+      ['update','Rename a project while retaining all board IDs.',{project_id:projectId,name:z.string().min(1)}],
+      ['delete','Delete a project and return its boards to Ungrouped. Their files and history are retained.',{project_id:projectId}]
+    ]) {
+      catalogTools.set('project_' + action,{description,schema:z.strictObject({...fields,as_actor:actorField}),readOnly:false,
+        run:args => catalog.editProject(action,args.project_id,args.name,identity(args.as_actor))})
+    }
+    for (const [name,description,fields,changes] of [
+      ['board_set_project','Move a board into a project. Pass null to ungroup it.',{project_id:projectId.nullable()},args => ({project_id:args.project_id})],
+      ['board_archive','Archive a board from the active catalog, retaining its Markdown and history.',{},() => ({archived:true})],
+      ['board_restore','Restore an archived board to the active catalog.',{},() => ({archived:false})]
+    ]) {
+      catalogTools.set(name,{description,schema:z.strictObject({board_id:id,...fields,as_actor:actorField}),readOnly:false,
+        run:args => catalog.arrangeBoard(args.board_id,changes(args),identity(args.as_actor))})
+    }
+  }
 
   const tools = Array.from([...catalogTools, ...workspaceTools], ([name, tool]) => ({
     name,
@@ -247,6 +274,7 @@ export async function createBoardMcp({
     const client = local ?? (await workspaceClient(target.root))
     await client.storage.assertBoardId(target.expectedBoardId)
     return run({
+      boardId:client.storage.readBoardId,
       async state() {
         const snapshot = await (local ? local.service.state() : client.state())
         // A pre-ADR UI can still serve task resources during an upgrade.
@@ -280,12 +308,15 @@ export async function createBoardMcp({
       ]
     }
   }
-  for (const key of ['board', 'agents', 'templates', 'records', 'diagnostics', 'dependencies', 'guide']) {
+  for (const key of ['board', 'agents', 'templates', 'records', 'diagnostics', 'dependencies', 'guide', 'graph', 'sections', 'gantt']) {
     server.registerResource(key, base + key, { description: 'Current workspace ' + key }, async (uri) =>
       readProject(
         async (p) => {
           if (key === 'guide') return contents(uri, await p.guide())
           const s = await p.state()
+          if (key === 'graph') return contents(uri, projectNetwork(s, await p.boardId(), await p.guide()))
+          if (key === 'sections') return contents(uri, sectionsFor(s.board))
+          if (key === 'gantt') return contents(uri, scheduleFor(s.tasks))
           return contents(
             uri,
             key === 'dependencies' ? Object.fromEntries(s.tasks.map((t) => [t.id, t.dependencies])) : s[key]

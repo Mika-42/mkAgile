@@ -4,15 +4,29 @@ Use the local UI server's /api prefix and application/json request bodies. A sin
 
 | Method | Path under /api | Body or result |
 | --- | --- | --- |
+| GET | /library | All projects and registered boards, including ungrouped, archived and unavailable boards |
+| GET | /library/history | Catalog changes with actor, timestamp and before/after fields. Accepts limit and before. |
+| POST | /library/projects | Create a project using its name |
+| PATCH, DELETE | /library/projects/:id | Rename a project or delete its grouping and retain its boards |
+| POST | /library/boards | Find or create a board with name and project_id. Use null for an ungrouped board. |
+| PATCH | /library/boards/:id | Set name, or supply project_id or archived to change the board’s placement |
+| GET, POST, PATCH, DELETE | /b/:boardId/… | Access the selected board’s ordinary REST routes and events through the library origin |
 | GET | /workspace, /workspace/diagnostics, /state | Workspace path, board_id and mcp_url, diagnostics list, or full derived snapshot respectively |
 | GET, PATCH | /board | Board configuration. Patch name, description, default_claim_minutes or ordered columns |
-| POST | /board/columns | Column fields |
-| PATCH, DELETE | /board/columns/:id | Edit properties or delete. Optional move_to explicitly migrates tasks |
+| GET, POST | /board/columns | Ordered columns or create a column. The server generates an ID when omitted. |
+| POST | /board/columns/:id/move | Move before `before_id`, or append if omitted or null |
+| GET, PATCH, DELETE | /board/columns/:id | Edit properties or delete. Optional move_to explicitly migrates tasks |
 | GET, POST | /tasks | List or create. Create requires title or a template supplying one |
 | GET | /tasks/available?agent=ID | Available tasks compatible with this worker |
 | GET, PATCH, DELETE | /tasks/:id | Read or supply revision with editable fields for PATCH, revision for DELETE |
-| GET, POST | /records | List the board’s ADRs, newest number first, or create one with title, rationale and optional status, body and dependencies |
-| GET, PATCH, DELETE | /records/:id | Read the ADR and its incoming and outgoing links. Edits and deletions require the last-read revision. A status change requires a rationale. |
+| GET, POST | /sections | List section definitions or add one with id, name and optional description |
+| PATCH, DELETE | /sections/:id | Rename a section, edit its description or remove an empty custom section |
+| GET, POST | /records | List records, optionally filtering by section, or create a record with section, title and optional fields. ADR requires a rationale. |
+| GET | /gantt | Scheduled and unscheduled tasks with their dates, dependencies and revisions |
+| GET | /guide | Workspace guide Markdown in the body field |
+| GET | /graph | Directed graph with typed nodes, edges and unresolved connections |
+| GET | /progress | Daily UTC scope, completed and remaining work. Optional unit (tasks or points), from and to |
+| GET, PATCH, DELETE | /records/:id | Read the document with its dependencies and dependents. Edits and deletions require the last-read revision. Changing an ADR status requires a rationale. |
 | POST | /tasks/:id/move | revision, status, optional before_id |
 | GET | /dependencies, /tasks/:id/dependencies, /tasks/:id/dependents | Graph or neighboring IDs |
 | POST | /tasks/:id/claim, /tasks/claim-next | agent. Returns task fields, token and expires_at |

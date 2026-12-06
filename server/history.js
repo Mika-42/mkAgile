@@ -8,6 +8,8 @@ import {
   validateBoard,
   validateId
 } from './filesystem/metadata.js'
+import { defaultSections, originalDefaultSections, sectionsFor } from '../shared/records.js'
+import { createProgressLedger } from './progress.js'
 import { operation } from './activity.js'
 
 const absent = { hash: null, items: [] }
@@ -18,6 +20,7 @@ const system = { source: 'system', actor: 'MKanban' }
 
 // Only these paths can ever be opened through a history record, including during recovery.
 function fileKey(file) {
+  if (file === 'AGENTS.md') return 'guide'
   if (file === 'board.json') return 'board'
   if (file === 'agents.json') return 'agents'
   const match = /^(tasks|templates|records)\/([^/]+)\.md$/.exec(file)
@@ -44,11 +47,14 @@ function version(file, source) {
   let items
   try {
     if (file === 'board.json') {
-      const { columns, ...board } = validateBoard(JSON.parse(source))
+      const { columns, record_sections, ...board } = validateBoard(JSON.parse(source))
       items = [
         { type: 'board', id: 'board', fields: { ...board, columns: columns.map((c) => c.id) } },
-        ...columns.map((c) => ({ type: 'column', id: c.id, fields: c }))
+        ...columns.map((c) => ({ type: 'column', id: c.id, fields: c })),
+        ...sectionsFor({record_sections}).map(section => ({ type:'section', id:section.id, fields:section }))
       ]
+    } else if (file === 'AGENTS.md') {
+      items = [{type:'guide', id:'AGENTS', fields:{body:source}}]
     } else if (file === 'agents.json') {
       const agents = validateAgents(JSON.parse(source).agents)
       items = agents.map((a) => ({ type: 'agent', id: a.id, fields: a }))
@@ -69,11 +75,27 @@ function version(file, source) {
     // Invalid file contents can contain malformed claims or credentials. Keep a fingerprint.
     items = [{ type: 'file', id: file, fields: { diagnostic: 'Unparseable workspace file' } }]
   }
-  return { hash, items }
+  const snapshot = { hash, items }
+  if (file === 'board.json') snapshot.builtin_sections = defaultSections.map(s => s.id)
+  return snapshot
 }
 
 function differences(before, after, file) {
-  const index = (items) => new Map(items.map((item) => [item.type + '/' + item.id, item]))
+  // SDD and SRS could be custom sections in older entries. Apply the defaults known at the time of the edit.
+  const defaults = after.builtin_sections
+    ? defaultSections.filter(s => after.builtin_sections.includes(s.id))
+    : originalDefaultSections
+  function index(items) {
+    const indexed = new Map(items.map(item => [item.type + '/' + item.id, item]))
+    if (file === 'board.json' && indexed.has('board/board') &&
+        (after.builtin_sections || !items.some(item => item.type === 'section'))) {
+      for (const section of defaults) {
+        const key = 'section/' + section.id
+        if (!indexed.has(key)) indexed.set(key, {type:'section', id:section.id, fields:section})
+      }
+    }
+    return indexed
+  }
   const old = index(before.items),
     next = index(after.items)
   const changes = []
@@ -151,17 +173,20 @@ export function createHistory(io) {
     head = 0,
     lastChange = 0
   const hashes = new Map()
+  let ledger = createProgressLedger(), progressCursor = 0
 
   async function index() {
     const files = await io.list('history')
     names = new Map()
+    ledger = createProgressLedger()
+    progressCursor = 0
     latest = new Map()
     hashes.clear()
     head = 0
     lastChange = 0
     for (const name of files.sort()) {
       if (!name.endsWith('.json')) continue
-      const match = /^(\d{12})\.(board|agents|call|(?:task|template|record)\.[a-zA-Z0-9_-]+)\.json$/.exec(name)
+      const match = /^(\d{12})\.(board|agents|guide|call|(?:task|template|record)\.[a-zA-Z0-9_-]+)\.json$/.exec(name)
       const n = Number(match?.[1])
       if (!match || n !== head + 1)
         throw error(
@@ -275,6 +300,7 @@ export function createHistory(io) {
   // Include known paths so removals made while all processes were closed are detected.
   function trackedFiles() {
     return [...latest.keys()].map((key) => {
+      if (key === 'guide') return 'AGENTS.md'
       if (key === 'board' || key === 'agents') return key + '.json'
       const [type, id] = key.split('.')
       return type + 's/' + id + '.md'
@@ -361,6 +387,15 @@ export function createHistory(io) {
     }
     return { entries, next_before: null, head }
   }
+  async function progress(query) {
+    while (progressCursor < head) {
+      const n = progressCursor + 1
+      const name = names.get(n)
+      if (name.endsWith('.board.json') || name.includes('.task.')) ledger.apply(await record(n))
+      progressCursor = n
+    }
+    return ledger.report(query)
+  }
   async function readOnly(query) {
     try {
       await index()
@@ -374,6 +409,7 @@ export function createHistory(io) {
     readOnly,
     observe,
     trackedFiles,
+    progress,
     change,
     run,
     list,

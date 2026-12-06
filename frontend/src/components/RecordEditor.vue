@@ -2,9 +2,13 @@
 import { computed, onMounted, reactive, ref } from 'vue'
 import { Trash2 } from 'lucide-vue-next'
 import { useWorkspace } from '../store.js'
-import { recordStatusLabels } from '../../../shared/records.js'
+import ProjectReferences from './ProjectReferences.vue'
+import { statusesFor } from '../../../shared/records.js'
 
-const props = defineProps({ record: Object })
+const props = defineProps({ record:Object, section:{type:String,required:true} })
+const decision = props.section === 'ADR'
+const noun = decision ? 'decision' : 'document'
+const recordStatusLabels = statusesFor(props.section)
 const emit = defineEmits(['saved', 'removed', 'cancel'])
 const store = useWorkspace()
 const base = ref(props.record)
@@ -20,7 +24,7 @@ const choices = computed(() => {
   const ids = new Set(records.map((adr) => adr.id))
   for (const id of base.value?.dependencies ?? []) {
     if (!ids.has(id))
-      records.push({ id, title: id === base.value.id ? 'Self reference' : 'Missing decision' })
+      records.push({ id, title: id === base.value.id ? 'Self reference' : 'Missing record' })
   }
   return records
 })
@@ -29,7 +33,8 @@ function reset(record) {
   base.value = record
   Object.assign(form, {
     title: record?.title ?? '',
-    status: record?.status ?? 'pending',
+    status: record?.status ?? (decision ? 'pending' : 'draft'),
+    references:[...(record?.references ?? [])],
     rationale: record?.rationale ?? '',
     dependencies: [...(record?.dependencies ?? [])],
     body: record?.body ?? ''
@@ -42,7 +47,7 @@ onMounted(() => titleInput.value?.focus())
 
 function changeStatus(event) {
   form.status = event.target.value
-  if (base.value && form.status !== base.value.status && form.rationale === base.value.rationale)
+  if (decision && base.value && form.status !== base.value.status && form.rationale === base.value.rationale)
     form.rationale = ''
 }
 async function save() {
@@ -53,7 +58,7 @@ async function save() {
     const adr = base.value
     const saved = adr
       ? await store.mutate('PATCH', '/records/' + adr.id, { ...form, revision: adr.revision })
-      : await store.mutate('POST', '/records', { ...form })
+      : await store.mutate('POST', '/records', { ...form, section:props.section })
     emit('saved', saved.id)
   } catch (issue) {
     error.value = issue.message
@@ -81,14 +86,14 @@ async function remove() {
 <template>
   <section class="panel" aria-labelledby="record-editor-heading">
     <header class="panel-head">
-      <h2 id="record-editor-heading">{{ base ? 'Edit ' + base.id : 'New decision' }}</h2>
+      <h2 id="record-editor-heading">{{ base ? 'Edit ' + base.id : 'New ' + noun }}</h2>
     </header>
     <form class="panel-body" @submit.prevent="save">
       <div v-if="stale" class="error" role="alert">
         {{
           latest
-            ? 'This decision changed while you were editing.'
-            : 'This decision was deleted while you were editing.'
+            ? 'This ' + noun + ' changed while you were editing.'
+            : 'This ' + noun + ' was deleted while you were editing.'
         }}
         <button v-if="latest" type="button" @click="reset(latest)">Reload latest version</button>
       </div>
@@ -104,15 +109,15 @@ async function remove() {
         >Status rationale<textarea
           v-model.trim="form.rationale"
           rows="2"
-          required
-          placeholder="Why does this decision have this status?"
+          :required="decision"
+          :placeholder="decision ? 'Why does this decision have this status?' : 'Optional context for this status'"
         />
       </label>
       <label class="field"
-        >Decision notes (Markdown)<textarea
+        >{{ decision ? 'Decision notes (Markdown)' : 'Document body (Markdown)' }}<textarea
           v-model="form.body"
           rows="6"
-          placeholder="Context, alternatives and consequences"
+          :placeholder="decision ? 'Context, alternatives and consequences' : 'Write the document in Markdown'"
         />
       </label>
       <fieldset v-if="choices.length">
@@ -122,10 +127,11 @@ async function remove() {
           <span class="mono">{{ adr.id }}</span> {{ adr.title }}
         </label>
       </fieldset>
+      <ProjectReferences v-model="form.references" :source="base && 'record:' + base.id"/>
       <p v-if="error" class="error" role="alert">{{ error }}</p>
       <div v-if="confirming" class="remove-confirmation" role="group" aria-label="Confirm deletion">
         <p>Delete {{ base.id }}? Its history will stay in the journal.</p>
-        <button type="button" :disabled="busy" @click="confirming = false">Keep decision</button>
+        <button type="button" :disabled="busy" @click="confirming = false">Keep {{ noun }}</button>
         <button type="button" :disabled="busy || stale" @click="remove">Confirm deletion</button>
       </div>
       <footer v-else class="form-foot">
@@ -136,10 +142,10 @@ async function remove() {
           :disabled="busy || stale"
           @click="confirming = true"
         >
-          <Trash2 :size="14" />Delete decision
+          <Trash2 :size="14" />Delete {{ noun }}
         </button>
         <button type="button" class="minor-action" :disabled="busy" @click="emit('cancel')">Cancel</button>
-        <button type="submit" class="primary-action" :disabled="busy || stale">Save decision</button>
+        <button type="submit" class="primary-action" :disabled="busy || stale">Save {{ noun }}</button>
       </footer>
     </form>
   </section>

@@ -1,410 +1,157 @@
 <script setup>
-import { computed, nextTick, ref, watch } from 'vue'
-import { BookOpen, Clock3, FileText, MessageSquare, Pencil, Plus, Search } from 'lucide-vue-next'
+import { computed, ref } from 'vue'
+import { BookOpen, DraftingCompass, Files, Folder, ListChecks, ArrowUpRight, Pencil, Plus } from 'lucide-vue-next'
 import { useWorkspace } from '../store.js'
-import { recordStatusLabels } from '../../../shared/records.js'
-import { renderMarkdown } from '../lib/markdown.js'
-import ActivityFeed from '../components/ActivityFeed.vue'
-import RecordEditor from '../components/RecordEditor.vue'
+import { defaultSections } from '../../../shared/records.js'
 import '../components/workspace-views.css'
 
 const store = useWorkspace()
-const query = ref('')
-const status = ref('')
-const selectedId = ref('')
-const editor = ref(null)
-const heading = ref(null)
-const historyOpen = ref(false)
-const byId = computed(() => new Map(store.records.map((adr) => [adr.id, adr])))
-const filtered = computed(() => {
-  const term = query.value.trim().toLowerCase()
-  return store.records.filter(
-    (adr) =>
-      (!status.value || adr.status === status.value) &&
-      (!term ||
-        [adr.id, adr.title, adr.rationale, adr.body].some((value) => value.toLowerCase().includes(term)))
-  )
-})
-watch(
-  filtered,
-  (items) => {
-    if (!items.some((adr) => adr.id === selectedId.value)) selectedId.value = items[0]?.id ?? ''
-  },
-  { immediate: true }
+const sectionIcons = { ADR: BookOpen, SAD: Files, SDD: DraftingCompass, SRS: ListChecks }
+const draft = ref(null),
+  original = ref(null),
+  error = ref(''),
+  saving = ref(false)
+const confirmDelete = ref(false)
+const sections = computed(() =>
+  store.board.record_sections.map((section) => ({
+    ...section,
+    count: store.records.filter((r) => r.section === section.id).length
+  }))
 )
-const selected = computed(() => byId.value.get(selectedId.value))
-watch(selectedId, () => {
-  historyOpen.value = false
-})
-const notes = computed(() => renderMarkdown(selected.value?.body, { readOnly: true }))
-const date = (value) =>
-  new Date(value).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' })
-
-async function select(id, clearFilters = false) {
-  if (clearFilters) {
-    query.value = ''
-    status.value = ''
+const removable = computed(() => original.value && !defaultSections.some((s) => s.id === original.value.id))
+function edit(section) {
+  original.value = section
+  draft.value = section
+    ? { id: section.id, name: section.name, description: section.description }
+    : { id: '', name: '', description: '' }
+  error.value = ''
+  confirmDelete.value = false
+}
+async function submit(remove = false) {
+  if (saving.value) return
+  saving.value = true
+  try {
+    const { id, name, description } = draft.value
+    if (remove) await store.mutate('DELETE', '/sections/' + id, {})
+    else if (original.value) await store.mutate('PATCH', '/sections/' + id, { name, description })
+    else await store.mutate('POST', '/sections', { id, name, description })
+    draft.value = null
+  } catch (issue) {
+    error.value = issue.message
+  } finally {
+    saving.value = false
   }
-  selectedId.value = id
-  await nextTick()
-  heading.value?.focus({ preventScroll: !window.matchMedia('(max-width: 760px)').matches })
-}
-function saved(id) {
-  editor.value = null
-  select(id, true)
-  store.notify('Decision saved')
-}
-function removed() {
-  editor.value = null
-  store.notify('Decision deleted')
 }
 </script>
 <template>
-  <div class="workspace-view records">
+  <div class="workspace-view record-library">
     <header class="view-head">
       <div>
         <h1>Records</h1>
-        <p>Architecture decision journal</p>
+        <p>{{ sections.length }} sections · {{ store.records.length }} documents</p>
       </div>
-      <button class="primary-action" :disabled="Boolean(editor)" @click="editor = {}">
-        <Plus :size="16" />New decision
-      </button>
+      <button class="primary-action" @click="edit(null)"><Plus :size="16" />New section</button>
     </header>
-    <section v-if="!store.records.length && !editor" class="panel empty">
-      <BookOpen :size="28" />
-      <h2>No decisions yet</h2>
-      <p>Add a decision to start this board’s journal.</p>
-    </section>
-    <div v-else class="journal-layout">
-      <aside class="panel journal-index" aria-label="Decision journal">
-        <div class="index-tools">
-          <label class="search"
-            ><Search :size="15" aria-hidden="true" />
-            <input
-              v-model="query"
-              type="search"
-              aria-label="Search decisions"
-              placeholder="Search decisions"
-              :disabled="Boolean(editor)"
-            />
-          </label>
-          <select v-model="status" aria-label="Filter by status" :disabled="Boolean(editor)">
-            <option value="">All statuses</option>
-            <option v-for="(label, value) in recordStatusLabels" :key="value" :value="value">
-              {{ label }}
-            </option>
-          </select>
-        </div>
-        <div class="decision-list">
-          <button
-            v-for="adr in filtered"
-            :key="adr.id"
-            class="decision-row"
-            :aria-pressed="selectedId === adr.id"
-            :disabled="Boolean(editor)"
-            @click="select(adr.id)"
-          >
-            <span class="row-meta"
-              ><span class="mono">{{ adr.id }}</span>
-              <span class="status-pill" :data-state="adr.status">{{
-                recordStatusLabels[adr.status]
-              }}</span></span
-            >
-            <strong>{{ adr.title }}</strong>
+    <form v-if="draft" class="panel panel-body" @submit.prevent="submit()">
+      <h2>{{ original ? 'Edit section' : 'New section' }}</h2>
+      <div class="fields">
+        <label class="field"
+          >Section prefix<input
+            v-model.trim="draft.id"
+            pattern="[A-Z][A-Z0-9]{1,11}"
+            maxlength="12"
+            required
+            :disabled="!!original"
+            placeholder="RFC"
+            title="2–12 uppercase letters or digits, starting with a letter"
+        /></label>
+        <label class="field">Section name<input v-model.trim="draft.name" required /></label>
+        <label class="field wide">Description<input v-model="draft.description" /></label>
+      </div>
+      <p v-if="error" class="error" role="alert">{{ error }}</p>
+      <div class="form-foot">
+        <button
+          v-if="removable"
+          type="button"
+          class="minor-action"
+          :disabled="saving"
+          @click="confirmDelete ? submit(true) : (confirmDelete = true)"
+        >
+          {{ confirmDelete ? 'Confirm deletion' : 'Delete section' }}
+        </button>
+        <button type="button" class="minor-action" :disabled="saving" @click="draft = null">Cancel</button>
+        <button class="primary-action" :disabled="saving">Save section</button>
+      </div>
+    </form>
+    <div class="section-grid">
+      <article v-for="s in sections" :key="s.id" class="panel section-card">
+        <div class="section-tools">
+          <span class="section-icon"><component :is="sectionIcons[s.id] ?? Folder" :size="22" /></span>
+          <button class="icon-action" :aria-label="'Edit ' + s.id + ' section'" @click="edit(s)">
+            <Pencil :size="14" />
           </button>
-          <p v-if="!filtered.length" class="index-empty">
-            {{ store.records.length ? 'No matching decisions.' : 'No decisions yet.' }}
-          </p>
         </div>
-      </aside>
-      <RecordEditor
-        v-if="editor"
-        :record="editor.record"
-        @saved="saved"
-        @removed="removed"
-        @cancel="editor = null"
-      />
-      <article v-else-if="selected" class="panel decision-detail" :aria-label="selected.id">
-        <header class="decision-head">
-          <div class="decision-meta">
-            <span class="mono">{{ selected.id }}</span>
-            <span class="status-pill" :data-state="selected.status">{{
-              recordStatusLabels[selected.status]
-            }}</span>
-            <button class="minor-action" @click="editor = { record: selected }">
-              <Pencil :size="14" />Edit decision
-            </button>
-          </div>
-          <h2 ref="heading" tabindex="-1">{{ selected.title }}</h2>
-          <p class="muted micro">
-            Updated
-            <time :datetime="selected.updated_at" :title="selected.updated_at">{{
-              date(selected.updated_at)
-            }}</time>
-          </p>
-        </header>
-        <div class="document-body">
-          <aside class="rationale" role="note" aria-label="Status rationale">
-            <MessageSquare :size="17" aria-hidden="true" />
-            <div>
-              <h3>Status rationale</h3>
-              <p>{{ selected.rationale }}</p>
-            </div>
-          </aside>
-          <div v-if="selected.body" class="decision-notes" aria-label="Decision notes" v-html="notes" />
-          <div class="relationships">
-            <section
-              v-for="[field, label] in [
-                ['dependencies', 'Depends on'],
-                ['dependents', 'Required by']
-              ]"
-              :key="field"
-            >
-              <h3>{{ label }}</h3>
-              <p v-if="!selected[field].length" class="muted micro">None</p>
-              <template v-for="id in selected[field]" :key="id">
-                <button v-if="byId.has(id)" class="record-link" @click="select(id, true)">
-                  <FileText :size="14" /><span class="mono">{{ id }}</span
-                  ><span>{{ byId.get(id).title }}</span>
-                </button>
-                <span v-else class="muted">{{ id }} · Missing decision</span>
-              </template>
-            </section>
-          </div>
-        </div>
-        <details :key="selected.id" class="decision-history" @toggle="historyOpen = $event.target.open">
-          <summary><Clock3 :size="15" />Decision history</summary>
-          <ActivityFeed v-if="historyOpen" entity-type="record" :entity-id="selected.id" />
-        </details>
+        <RouterLink :to="'/records/' + s.id"
+          ><small class="mono">{{ s.id }}</small>
+          <h2>{{ s.name }}</h2>
+          <ArrowUpRight :size="17"
+        /></RouterLink>
+        <p>{{ s.description }}</p>
+        <small>{{ s.count }} {{ s.count === 1 ? 'document' : 'documents' }}</small>
       </article>
     </div>
   </div>
 </template>
 <style scoped>
-.journal-layout {
+.section-grid {
   display: grid;
-  grid-template-columns: minmax(230px, 0.75fr) minmax(0, 1.65fr);
-  gap: 18px;
-  align-items: start;
+  grid-template-columns: repeat(auto-fill, minmax(min(265px, 100%), 1fr));
+  gap: 16px;
 }
-.records .journal-layout > .panel {
+.record-library .section-card {
   margin: 0;
-}
-.journal-index {
-  overflow: hidden;
-}
-.index-tools {
-  display: grid;
-  gap: 8px;
-  padding: 14px;
-  border-bottom: 1px solid var(--line);
-}
-.search {
-  display: flex;
-  position: relative;
-  align-items: center;
-}
-.search svg {
-  position: absolute;
-  left: 10px;
-  color: var(--muted);
-}
-.records .search input {
-  width: 100%;
-  padding-left: 32px;
-}
-.decision-list {
-  max-height: 65vh;
-  overflow-y: auto;
-}
-.index-empty {
-  padding: 18px;
-  color: var(--muted);
-}
-.decision-row {
-  display: grid;
-  width: 100%;
-  min-width: 0;
-  gap: 7px;
-  padding: 13px 15px;
-  border: 0;
-  border-bottom: 1px solid var(--line);
-  border-radius: 0;
-  text-align: left;
-}
-.decision-row:last-child {
-  border-bottom: 0;
-}
-.decision-row[aria-pressed='true'] {
-  background: var(--soft);
-  box-shadow: inset 3px 0 var(--accent);
-}
-.decision-row:hover:enabled {
-  background: var(--nav);
-}
-.decision-row:focus-visible {
-  outline-offset: -3px;
-}
-.decision-row strong,
-.record-link {
-  overflow-wrap: anywhere;
-}
-.row-meta,
-.decision-meta,
-.decision-history summary {
-  display: flex;
-  gap: 10px;
-  align-items: center;
-}
-.row-meta {
-  justify-content: space-between;
-}
-.mono {
-  color: var(--muted);
-}
-.status-pill {
-  display: inline-flex;
-  gap: 5px;
-  align-items: center;
-  padding: 2px 7px;
-  border-radius: 12px;
-  background: var(--nav);
-  color: var(--ink);
-  font-size: 11px;
-  font-weight: 650;
-}
-.status-pill::before {
-  content: '';
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--dot);
-}
-[data-state='pending'] {
-  --dot: #be8728;
-}
-[data-state='adopted'] {
-  --dot: #20876a;
-}
-[data-state='rejected'] {
-  --dot: #c65a51;
-}
-.decision-head,
-.document-body {
-  padding: clamp(16px, 2.4vw, 28px);
-}
-.decision-head {
-  border-bottom: 1px solid var(--line);
-}
-.decision-meta {
-  flex-wrap: wrap;
-}
-.decision-meta button {
-  margin-left: auto;
-}
-.decision-head h2 {
-  font-size: clamp(20px, 2.2vw, 27px);
-  margin: 14px 0 7px;
-}
-.decision-head h2:focus {
-  outline: none;
-}
-.document-body {
-  display: grid;
-  gap: 22px;
-}
-.rationale {
-  position: relative;
-  display: flex;
-  align-items: flex-start;
-  gap: 10px;
-  padding: 14px 16px;
-  background: var(--soft);
-  border-radius: 0 9px 9px 9px;
-}
-.rationale::before {
-  position: absolute;
-  top: -7px;
-  left: 0;
-  content: '';
-  border-bottom: 8px solid var(--soft);
-  border-right: 9px solid transparent;
-}
-.rationale svg {
-  color: var(--accent);
-}
-.rationale h3 {
-  margin: 0 0 4px;
-}
-.rationale p {
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-.decision-notes {
-  overflow-wrap: anywhere;
-  min-width: 0;
-}
-.decision-notes :deep(pre) {
-  overflow-x: auto;
-  padding: 10px;
-  background: var(--nav);
-  border-radius: 5px;
-}
-.decision-notes :deep(img) {
-  max-width: 100%;
-}
-.decision-notes :deep(h2),
-.decision-notes :deep(h3),
-.decision-notes :deep(p) {
-  margin: 0 0 0.6em;
-}
-.relationships {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 18px;
-  border-top: 1px solid var(--line);
-  padding-top: 16px;
-}
-.relationships section {
-  min-width: 0;
+  padding: 20px;
   display: grid;
   align-content: start;
-  gap: 6px;
+  gap: 14px;
 }
-.record-link {
+.section-tools,
+.section-card a {
   display: flex;
-  align-items: baseline;
-  flex-wrap: wrap;
-  gap: 5px;
-  text-align: left;
-  width: fit-content;
+  align-items: center;
+  gap: 9px;
+}
+.section-tools {
+  justify-content: space-between;
+}
+.section-icon {
   color: var(--accent);
+  background: var(--soft);
+  border-radius: 8px;
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
 }
-.decision-history {
-  border-top: 1px solid var(--line);
+.section-card a {
+  flex-wrap: wrap;
+  text-decoration: none;
+  color: var(--ink);
 }
-.decision-history summary {
-  cursor: pointer;
+.section-card a:hover h2 {
+  text-decoration: underline;
+}
+.section-card .mono {
+  flex-basis: 100%;
+}
+.section-card p,
+.section-card small {
   color: var(--muted);
-  padding: 13px 20px;
-  font-weight: 550;
 }
-.decision-history summary::after {
-  content: '+';
-  margin-left: auto;
+.record-library form {
+  margin-bottom: 20px;
 }
-.decision-history[open] summary::after {
-  content: '−';
-}
-@media (max-width: 760px) {
-  .journal-layout {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .decision-list {
-    max-height: 230px;
-  }
-  .relationships {
-    grid-template-columns: minmax(0, 1fr);
-  }
+.record-library form h2 {
+  margin-bottom: 16px;
 }
 </style>

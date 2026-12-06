@@ -6,7 +6,7 @@ import { createCatalog } from '../server/catalog.js'
 
 // A GUI owner and a short-lived embedded owner use the same exclusive file.
 // Only discovery is retried. Once dispatched, an operation is never replayed.
-export async function withMcpWorkspace(root, identity, run, {catalog = createCatalog(), expectedBoardId, initialName} = {}) {
+export async function withMcpWorkspace(root, identity, run, {catalog = createCatalog(), expectedBoardId, initialName, initialBoardId} = {}) {
   const storage = await openStorage(root)
   await storage.assertBoardId(expectedBoardId)
   const deadline = Date.now() + 15000
@@ -18,9 +18,11 @@ export async function withMcpWorkspace(root, identity, run, {catalog = createCat
       if (await remote.online()) {
         try {
           await storage.assertBoardId(expectedBoardId)
+          await storage.assertBoardId(initialBoardId)
           const board = await catalog.remember(storage)
           return await run({
             board,
+            updateBoard:fields => remote.write('board','PATCH',fields),
             state: remote.state,
             guide: storage.readGuide,
             callTool: (name, args) => remote.write('mcp/' + name, 'POST', {...args, board_id:board.board_id})
@@ -45,11 +47,12 @@ export async function withMcpWorkspace(root, identity, run, {catalog = createCat
       }
       if (acquired) {
         try {
-          await storage.init(identity, {expectedBoardId, initialName})
+          await storage.init(identity, {expectedBoardId, initialName, initialBoardId})
           const board = await catalog.remember(storage)
           const service = createService(storage)
           return await run({
             board,
+            updateBoard:fields => service.mutate('board','update',null,fields,identity),
             state: service.state,
             guide: storage.readGuide,
             callTool: (name, args) => service.callTool(name, {...args, board_id:board.board_id}, identity)

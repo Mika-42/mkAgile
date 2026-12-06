@@ -2,7 +2,7 @@
 import { computed, ref, watch } from 'vue'
 import { Bot, ChevronRight, Pencil, Plus, Trash2, UserRound, X } from 'lucide-vue-next'
 import { useWorkspace } from '../store.js'
-import { summarize } from '../components/reporting.js'
+import { summarize } from '../../../shared/reporting.js'
 import '../components/workspace-views.css'
 
 const store = useWorkspace()
