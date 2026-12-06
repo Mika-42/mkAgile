@@ -66,7 +66,7 @@ Inspect tools/list for the exact required fields, types and allowed values. Tool
 | project_history | Read catalog activity and before/after values using before/limit pagination. Board history continues to cover changes to a board’s name and content. |
 | workspace_status, board_update | Inspect configuration, counts, connectivity and diagnostics. Change project name, description, lease duration or ordered column IDs. |
 | plan_apply | Create a persisted plan of up to 200 tasks per call, with stable keys and prerequisites. Retry or extend a plan using the same plan_id. |
-| record_section_list, record_section_create, record_section_update, record_section_delete | Discover section IDs, statuses and counts. Add a prefix, rename a section, or remove an empty custom section. |
+| record_section_list, record_section_create, record_section_update, record_section_delete | Discover built-in sections (ADR, SAD, SDD, SRS), custom sections, statuses and counts. Add a prefix, rename a section, or remove an empty custom section. |
 | record_list, record_get | Filter documents by section, status and text. Read Markdown, references, revision, prerequisites and dependents. |
 | record_create, record_update, record_delete | Create or edit any section’s documents, link them to cards and records, or delete an unreferenced document. ADR status changes require a rationale. Use the last-read revision for edits and deletion. |
 | history_list | Query changes or include read-only tool calls and failed attempts using calls=true. Filter by entity, source, actor and cursor. |

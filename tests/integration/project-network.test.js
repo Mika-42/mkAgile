@@ -1,5 +1,5 @@
 import { test, expect } from 'vitest'
-import { readFile, writeFile } from 'node:fs/promises'
+import { readFile, readdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { testWorkspace } from './workspace.js'
 import { connectAgent } from '../helpers/mcp.js'
@@ -12,7 +12,9 @@ test('named boards share sections, typed links, column moves, schedules and JSON
     const call = (name, args = {}) => agent.ok(name, { ...args, board_id })
     const code = async (name, args) =>
       (await agent.call(name, { ...args, board_id })).structuredContent.error?.code
-    expect((await call('record_section_list')).sections.map((s) => s.id)).toEqual(['ADR', 'SAD'])
+    expect((await call('record_section_list')).sections.map((s) => s.id)).toEqual([
+      'ADR', 'SAD', 'SDD', 'SRS'
+    ])
     await call('record_section_create', { id: 'RFC', name: 'Proposals' })
     await call('record_section_update', { id: 'RFC', name: 'Requests for comments' })
     const adr = await call('record_create', {
@@ -169,6 +171,76 @@ test('old ADR files without a section or references keep their ID, status and re
     const updated = await agent.ok('record_update', { id: old.id, revision: old.revision, title: 'Edited' })
     expect(updated).toMatchObject({ id: old.id, section: 'ADR' })
     expect((await agent.ok('record_create', { section: 'SAD', title: 'Architecture' })).id).toBe('SAD-0001')
+  } finally {
+    await agent.close()
+  }
+})
+
+test('an older board inherits SRS and keeps its custom SDD metadata, documents and history', async (context) => {
+  const { workspace, start, stop } = await testWorkspace(context)
+  const server = await start()
+  const board = (await server.storage.snapshot()).board
+  const customDesign = { id: 'SDD', name: 'Team designs', description: 'Design review notes.' }
+  const savedSections = [
+    { id: 'ADR', name: 'Team decisions', description: '' },
+    { id: 'SAD', name: 'Architecture', description: '' },
+    { id: 'RFC', name: 'Proposals', description: '' },
+    customDesign
+  ]
+  await server.storage.writeBoard({ ...board, record_sections: savedSections })
+  const oldDesign = await server.service.mutate('records', 'create', null, {
+    section: 'SDD',
+    title: 'Search index',
+    body: '## Inverted index'
+  })
+  await stop(server)
+  const base = join(workspace, '.kanban')
+  const boardFile = join(base, 'board.json')
+  const originalBoard = await readFile(boardFile, 'utf8')
+  // Reproduce journal snapshots written when SDD was a custom section and SRS was absent.
+  const history = join(base, 'history')
+  for (const file of (await readdir(history)).filter(name => name.endsWith('.board.json'))) {
+    const path = join(history, file)
+    const entry = JSON.parse(await readFile(path, 'utf8'))
+    delete entry.version.builtin_sections
+    entry.version.items = entry.version.items.filter(item =>
+      item.type !== 'section' || (item.id !== 'SRS' && (item.id !== 'SDD' || item.fields.name === customDesign.name))
+    )
+    await writeFile(path, JSON.stringify(entry))
+  }
+
+  const agent = await connectAgent(workspace, 'Mia')
+  try {
+    const { sections } = await agent.ok('record_section_list')
+    expect(sections.map(s => s.id)).toEqual(['ADR', 'SAD', 'RFC', 'SDD', 'SRS'])
+    expect(sections).toMatchObject([
+      ...savedSections, { id: 'SRS', count: 0, statuses: ['draft', 'published', 'archived'] }
+    ])
+    expect(await agent.ok('record_get', { id: oldDesign.id })).toMatchObject({
+      revision: oldDesign.revision, body: oldDesign.body
+    })
+    expect(await readFile(boardFile, 'utf8')).toBe(originalBoard)
+    const { entries } = await agent.ok('history_list', { type: 'section', entity_id: 'SDD' })
+    expect(entries.flatMap(e => e.changes).find(c => c.id === 'SDD')).toMatchObject({
+      action: 'created', label: 'Team designs'
+    })
+    expect((await agent.call('record_section_delete', { id: 'SRS' })).structuredContent.error.code).toBe('BUILTIN_SECTION')
+
+    await agent.ok('record_section_update', { id: 'SRS', name: 'Product requirements' })
+    const edit = (await agent.ok('history_list', { type: 'section', entity_id: 'SRS', actor: 'Mia' })).entries[0]
+    expect(edit.changes).toEqual([expect.objectContaining({
+      id: 'SRS',
+      action: 'updated',
+      fields: [{ field: 'name', before: 'Software requirements specifications', after: 'Product requirements' }]
+    })])
+    const spec = await agent.ok('record_create', { section: 'SRS', title: 'Find by title' })
+    const next = await agent.ok('record_create', { section: 'SDD', title: 'Title matching', dependencies: [spec.id] })
+    expect([spec.id, next.id]).toEqual(['SRS-0001', 'SDD-0002'])
+    expect((await agent.ok('record_get', { id: spec.id })).dependents).toEqual([next.id])
+    expect(await readFile(join(base, 'records', 'SRS-0001.md'), 'utf8')).toContain('Find by title')
+    expect(JSON.parse(await readFile(boardFile, 'utf8')).record_sections).toMatchObject([
+      ...savedSections, { id: 'SRS', name: 'Product requirements' }
+    ])
   } finally {
     await agent.close()
   }

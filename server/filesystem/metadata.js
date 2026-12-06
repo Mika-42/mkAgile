@@ -1,7 +1,7 @@
 import matter from 'gray-matter'
 import yaml from 'js-yaml'
 import { createHash } from 'node:crypto'
-import { recordIdPattern, sectionIdPattern, sectionsFor, sectionOf, statusesFor, referencePattern } from '../../shared/records.js'
+import { recordIdPattern, sectionIdPattern, originalDefaultSections, sectionOf, statusesFor, referencePattern } from '../../shared/records.js'
 
 export function error(status, code, message, details) {
   return Object.assign(new Error(message), { status, code, details })
@@ -65,11 +65,12 @@ export function validateBoard(board) {
   validateTree(board)
   requireField(record(board) && board.schema_version === 1, 'Unsupported board schema_version.')
   requireField(filled(board.name) && (board.description == null || typeof board.description === 'string'), 'Invalid board name or description.')
-  const sections = sectionsFor(board)
+  // Old board files with an explicit list only had to declare the original sections.
+  const sections = board.record_sections ?? originalDefaultSections
   requireField(Array.isArray(sections) && sections.every(s => record(s) && typeof s.id === 'string' &&
     sectionIdPattern.test(s.id) && filled(s.name) && typeof s.description === 'string'), 'Invalid record section.')
   uniqueIds(sections, 'section')
-  requireField(['ADR','SAD'].every(id => sections.some(s => s.id === id)), 'Keep the ADR and SAD sections.')
+  requireField(originalDefaultSections.every(({id}) => sections.some(s => s.id === id)), 'Keep the ADR and SAD sections.')
   requireField(board.default_claim_minutes == null || positiveInt(board.default_claim_minutes), 'default_claim_minutes must be a positive integer.')
   requireField(Array.isArray(board.columns) && board.columns.every(record), 'columns must be an array of objects.')
   uniqueIds(board.columns, 'column')

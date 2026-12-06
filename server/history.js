@@ -8,7 +8,7 @@ import {
   validateBoard,
   validateId
 } from './filesystem/metadata.js'
-import { defaultSections } from '../shared/records.js'
+import { defaultSections, originalDefaultSections, sectionsFor } from '../shared/records.js'
 import { createProgressLedger } from './progress.js'
 import { operation } from './activity.js'
 
@@ -51,7 +51,7 @@ function version(file, source) {
       items = [
         { type: 'board', id: 'board', fields: { ...board, columns: columns.map((c) => c.id) } },
         ...columns.map((c) => ({ type: 'column', id: c.id, fields: c })),
-        ...(record_sections ?? defaultSections).map(section => ({ type:'section', id:section.id, fields:section }))
+        ...sectionsFor({record_sections}).map(section => ({ type:'section', id:section.id, fields:section }))
       ]
     } else if (file === 'AGENTS.md') {
       items = [{type:'guide', id:'AGENTS', fields:{body:source}}]
@@ -75,16 +75,26 @@ function version(file, source) {
     // Invalid file contents can contain malformed claims or credentials. Keep a fingerprint.
     items = [{ type: 'file', id: file, fields: { diagnostic: 'Unparseable workspace file' } }]
   }
-  return { hash, items }
+  const snapshot = { hash, items }
+  if (file === 'board.json') snapshot.builtin_sections = defaultSections.map(s => s.id)
+  return snapshot
 }
 
 function differences(before, after, file) {
+  // SDD and SRS could be custom sections in older entries. Apply the defaults known at the time of the edit.
+  const defaults = after.builtin_sections
+    ? defaultSections.filter(s => after.builtin_sections.includes(s.id))
+    : originalDefaultSections
   function index(items) {
-    // Older board snapshots predate sections but already expose the built-in sections on upgrade.
-    if (file === 'board.json' && items.some(i => i.type === 'board') && !items.some(i => i.type === 'section')) {
-      items = [...items, ...defaultSections.map(s => ({type:'section', id:s.id, fields:s}))]
+    const indexed = new Map(items.map(item => [item.type + '/' + item.id, item]))
+    if (file === 'board.json' && indexed.has('board/board') &&
+        (after.builtin_sections || !items.some(item => item.type === 'section'))) {
+      for (const section of defaults) {
+        const key = 'section/' + section.id
+        if (!indexed.has(key)) indexed.set(key, {type:'section', id:section.id, fields:section})
+      }
     }
-    return new Map(items.map(item => [item.type + '/' + item.id, item]))
+    return indexed
   }
   const old = index(before.items),
     next = index(after.items)

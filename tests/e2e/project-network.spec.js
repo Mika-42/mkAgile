@@ -5,6 +5,43 @@ import { join } from 'node:path'
 import { startServer } from '../../server/index.js'
 import { connectAgent } from '../helpers/mcp.js'
 
+test('a design written in the browser links to a requirement and a card created over MCP', async ({ page }) => {
+  const root = await mkdtemp(join(tmpdir(), 'mkanban-specifications-'))
+  const agent = await connectAgent(root, 'Mia')
+  let server
+  try {
+    const task = await agent.ok('task_create', { title: 'Export a board' })
+    server = await startServer(root, { port: 0 })
+    await page.goto('http://127.0.0.1:' + server.port + '/#/records')
+    await page.getByRole('link', { name: /SRS.*Software requirements specifications/ }).click()
+    await expect(page.getByRole('heading', { name: 'No documents yet' })).toBeVisible()
+    const spec = await agent.ok('record_create', { section: 'SRS', title: 'Export must work offline' })
+    const requirement = page.getByRole('article', { name: 'SRS-0001' })
+    await expect(requirement).toContainText('Export must work offline')
+
+    await page.getByRole('link', { name: /All record sections/ }).click()
+    await page.getByRole('link', { name: /SDD.*Software design documents/ }).click()
+    await page.getByRole('button', { name: 'New document' }).click()
+    await page.getByLabel('Title', { exact: true }).fill('Markdown export format')
+    await page.getByRole('combobox', { name: 'Status', exact: true }).selectOption('published')
+    await page.getByRole('checkbox', { name: /SRS-0001/ }).check()
+    await page.getByRole('combobox', { name: 'Project links', exact: true }).selectOption('task:' + task.id)
+    await page.getByRole('button', { name: 'Save document' }).click()
+    const design = page.getByRole('article', { name: 'SDD-0001' })
+    await expect(design).toContainText('Published')
+    expect(await agent.ok('record_get', { id: 'SDD-0001' })).toMatchObject({
+      section: 'SDD', dependencies: [spec.id], references: ['task:' + task.id], status: 'published'
+    })
+    await design.getByRole('button', { name: /SRS-0001/ }).click()
+    await expect(requirement.getByRole('button', { name: /SDD-0001.*Markdown export format/ })).toBeVisible()
+  } finally {
+    await page.close()
+    await agent.close()
+    await server?.close()
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
 test('records library, graph, Gantt and progress stay in sync with an agent', async ({ page }) => {
   const root = await mkdtemp(join(tmpdir(), 'mkanban-project-ui-'))
   const agent = await connectAgent(root, 'Mia')

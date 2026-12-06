@@ -4,7 +4,7 @@ All project data lives in .kanban under the canonical workspace. JSON and Markdo
 
 `identity.json` contains `board_id`, a persistent `board-<UUID>` assigned when the board is initialized or upgraded. Keep this file with the board when moving it. Its display name lives in `board.json`. The per-user catalog stores pointers to boards separately from their documents and history. Register a moved board with `mkanban board register` in its new directory.
 
-`board.json` can include a `record_sections` array of `{id, name, description}`. With that field omitted the board has ADR and SAD sections. The section prefix forms part of each permanent filename, such as `records/ADR-0001.md` or `records/SAD-0001.md`. Creating the first document creates the directory. [Record format and example](records.md)
+`board.json` can include a `record_sections` array of `{id, name, description}`. Its built-in sections are ADR, SAD, SDD and SRS. When reading an older board, MKanban supplies missing SDD and SRS sections and keeps any saved names and descriptions for those prefixes. Each permanent filename includes its section prefix, such as `records/SDD-0001.md` or `records/SRS-0001.md`. Creating the first document creates the directory. [Record format and example](records.md)
 
 A minimal task file named TASK-example.md:
 

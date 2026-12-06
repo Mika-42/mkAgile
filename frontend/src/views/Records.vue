@@ -1,11 +1,12 @@
 <script setup>
 import { computed, ref } from 'vue'
-import { BookOpen, Files, Folder, ArrowUpRight, Pencil, Plus } from 'lucide-vue-next'
+import { BookOpen, DraftingCompass, Files, Folder, ListChecks, ArrowUpRight, Pencil, Plus } from 'lucide-vue-next'
 import { useWorkspace } from '../store.js'
 import { defaultSections } from '../../../shared/records.js'
 import '../components/workspace-views.css'
 
 const store = useWorkspace()
+const sectionIcons = { ADR: BookOpen, SAD: Files, SDD: DraftingCompass, SRS: ListChecks }
 const draft = ref(null),
   original = ref(null),
   error = ref(''),
@@ -85,9 +86,7 @@ async function submit(remove = false) {
     <div class="section-grid">
       <article v-for="s in sections" :key="s.id" class="panel section-card">
         <div class="section-tools">
-          <span class="section-icon"
-            ><component :is="s.id === 'ADR' ? BookOpen : s.id === 'SAD' ? Files : Folder" :size="22"
-          /></span>
+          <span class="section-icon"><component :is="sectionIcons[s.id] ?? Folder" :size="22" /></span>
           <button class="icon-action" :aria-label="'Edit ' + s.id + ' section'" @click="edit(s)">
             <Pencil :size="14" />
           </button>

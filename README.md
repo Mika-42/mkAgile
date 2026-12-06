@@ -62,7 +62,7 @@ On the board, choose **Add column** after the last column, enter a name and pres
 
 Use **Gantt** to view tasks with both dates. Drag a bar or its edge to change dates, or open the task to type precise values. Schedule warnings identify prerequisite dates that overlap. **Overview** reports counts, completion, points and agent workloads from the current files. **Settings** manages column order, WIP limits, lease duration, templates and appearance.
 
-**Records** lists document sections. Open **Architecture decisions (ADR)** for decisions and rationales, **Software architecture documents (SAD)** for architecture descriptions, or create a section with its own numbering prefix. Use **Project links** on a card or document to connect it to another item. [Record sections and examples](docs/records.md)
+**Records** includes architecture decisions (ADR), software architecture documents (SAD), software design documents (SDD) and software requirements specifications (SRS). Each section numbers its documents independently. You can also create a custom section. Use **Project links** on a card or document to connect it to another item. [Record sections and examples](docs/records.md)
 
 **Network** shows connections among the board’s Markdown files. Select a node to explore its incoming and outgoing links, or export the same JSON an agent receives from `project_graph`. **Progress** charts daily scope, completed and remaining work in tasks or story points. [Project network and progress](docs/project-views.md)
 

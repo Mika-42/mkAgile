@@ -155,6 +155,7 @@ export function describeState(raw, workspace, agentId, now = Date.now()) {
   })
   const journal = raw.records ?? []
   const links = dependencyGraph(journal)
+  const sections = sectionsFor(raw.board)
   const records = journal.map(adr => {
     const file = 'records/' + adr.id + '.md'
     if (links.cycles.has(adr.id)) diagnostics.push({file, message:'Record dependency cycle.'})
@@ -162,10 +163,10 @@ export function describeState(raw, workspace, agentId, now = Date.now()) {
       if (!links.byId.has(id)) diagnostics.push({file, message:'Missing record ' + id + '.'})
     }
     const section = sectionOf(adr)
-    if (!sectionsFor(raw.board).some(s => s.id === section)) diagnostics.push({file, message:'Unknown record section ' + section})
+    if (!sections.some(s => s.id === section)) diagnostics.push({file, message:'Unknown record section ' + section})
     return {...adr, section, dependents:links.dependents.get(adr.id)}
   }).sort((a,b) => b.id.length - a.id.length || b.id.localeCompare(a.id))
-  return { ...raw, board:raw.board && {...raw.board, record_sections:sectionsFor(raw.board)}, workspace, tasks, records, diagnostics }
+  return { ...raw, board:raw.board && {...raw.board, record_sections:sections}, workspace, tasks, records, diagnostics }
 }
 
 export function comparePosition(left, right) {

@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { entityTarget } from './activity.js'
-import { recordIdPattern, recordStatuses, sectionIdPattern, referencePattern, statusesFor } from '../shared/records.js'
+import { defaultSections, recordIdPattern, recordStatuses, sectionIdPattern, referencePattern, statusesFor } from '../shared/records.js'
 import { scheduleFor } from '../shared/schedule.js'
 import { summarize } from '../shared/reporting.js'
 
@@ -135,8 +135,10 @@ for (const [collection, singular] of [
     { readOnly: true, target: (args) => entityTarget(collection, args?.id) }
   )
 }
-const sectionId = z.string().regex(sectionIdPattern).describe('Immutable section prefix such as ADR or SAD')
-const recordId = z.string().regex(recordIdPattern).describe('Board-local record ID such as ADR-0001 or SAD-0001')
+const sectionId = z.string().regex(sectionIdPattern).describe(
+  'Immutable section prefix. Built-in prefixes include ' + defaultSections.map(section => section.id).join(', ') + '.'
+)
+const recordId = z.string().regex(recordIdPattern).describe('Board-local document ID such as SDD-0001 or SRS-0001')
 tool('record_section_list', 'Discover record sections, document counts and their available statuses.', {}, async p => {
   const s = await p.state()
   return {sections:s.board.record_sections.map(section => ({...section, count:s.records.filter(r => r.section === section.id).length,
